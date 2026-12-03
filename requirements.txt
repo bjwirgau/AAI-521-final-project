@@ -1,0 +1,8 @@
+# Do not install multiple OpenCV variants (e.g., opencv-contrib-python) in the same environment.
+opencv-python>=4.9,<5.0
+numpy>=1.26,<3.0
+scipy>=1.11,<2.0
+matplotlib>=3.8,<4.0
+jupyter>=1.0
+ipykernel>=6.29
+nbconvert>=7.16

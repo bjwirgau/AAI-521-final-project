@@ -1,0 +1,35 @@
+# Python environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Large datasets & generated artifacts (keep folder structure via .gitkeep / README.md)
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+outputs/*
+!outputs/.gitkeep
+
+# Media & OS files
+*.mp4
+*.avi
+*.mov
+*.mkv
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Secrets, IDE, & Office temp/lock files
+.env
+.env.*
+.vscode/
+.idea/
+~$*.docx
+~$*.xlsx
+~$*.pptx
+*.tmp
