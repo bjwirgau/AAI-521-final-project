@@ -20,18 +20,8 @@ Source video footage and extracted datasets:
 - **Video files**: e.g., `data/raw/clip.mp4`
 - **Image sequences**: e.g., `data/raw/frames/0001.jpg`, `0002.jpg`, ...
 
-## `data/processed/<clip_name>/`
+## Run artifacts
 
-Standardized per-clip artifacts written by `01_ingestion_and_preprocessing.ipynb`:
+The [merged notebook](../notebooks/VisDrone_People_Tracking.ipynb) streams frames through the tracking pipeline. Each run writes to a separate directory under `outputs/merged_tracking/`. Its `manifest.json` describes the source and points to `frames.jsonl`, which stores per-frame transforms, alignment state, candidate boxes, and detections.
 
-```text
-data/processed/<clip_name>/
-├── manifest.json        # FPS, dimensions, per-frame timestamps, alignment status, and 3x3 coordinate transforms
-├── stabilized/          # Camera-stabilized BGR frames
-├── resized/             # Unwarped resized BGR frames
-├── masks/               # Single-channel binary validity masks (255 = valid image, 0 = warp border)
-├── raw_preview/         # Selected original raw frames for coordinate overlay verification
-├── ground_truth.csv     # Parsed 10-column VisDrone annotations (evaluation/diagnostics only)
-├── blobs.json           # Foreground candidate boxes per frame (written by 02_blob_detection.ipynb)
-└── detections.json      # Person detections per frame (written by 03_person_detection.ipynb)
-```
+Enable `CFG["ingestion"]["cache_frames"]` for optional `frame_cache/` files or `CFG["ingestion"]["export_ground_truth_csv"]` for a copy of the source annotations. Validity masks in the cache use 255 for valid pixels and 0 for warp borders. The notebook also writes the annotated MP4, track CSV, VisDrone TXT, and diagnostic figures.
