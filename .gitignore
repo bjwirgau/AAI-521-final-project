@@ -14,6 +14,7 @@ data/processed/*
 !data/processed/.gitkeep
 outputs/*
 !outputs/.gitkeep
+models
 
 # Media & OS files
 *.mp4
