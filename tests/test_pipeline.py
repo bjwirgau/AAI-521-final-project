@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from visdrone_tracking.config import default_config
+from visdrone_tracking.diagnostics import render_person_detections
 from visdrone_tracking.pipeline import TrackingPipeline
 from visdrone_tracking.tracking import Track, TrackingExporter
 from visdrone_tracking.tracking.viewer import annotated_playback_path
@@ -110,8 +111,12 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(len(frame_rows), 3)
             self.assertEqual(frame_rows[0]["detector_stats"]["after_valid_mask"], 1)
             self.assertNotIn("descriptor", frame_rows[0]["detections"][0])
+            chart = render_person_detections(out, show=False, save=False)
+            count_line, = chart.axes[0].lines
+            self.assertEqual(list(count_line.get_xdata()), [1, 2, 3])
+            self.assertEqual(list(count_line.get_ydata()), [1, 0, 1])
             for name in ("annotated.mp4", "ingestion_diagnostics.png", "blob_diagnostics.png",
-                         "summary.json", "run_config.json"):
+                         "summary.json", "run_config.json", "person_detections_per_frame.png"):
                 self.assertGreater((out / name).stat().st_size, 0)
 
     def test_detector_error_marks_partial_run_and_closes_manifest_and_frames(self):

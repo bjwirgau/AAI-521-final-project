@@ -9,7 +9,7 @@ import warnings
 
 from .config import validate_config
 from .detection import BlobDetector, ModelPreparer, PersonIdentifier
-from .diagnostics import BlobDiagnostics, IngestionDiagnostics
+from .diagnostics import BlobDiagnostics, IngestionDiagnostics, render_person_detections
 from .geometry import keyframe_canvas_transform, transform_box, valid_mask_coverage
 from .ingestion import IngestionSession
 from .tracking import MultiTracker, TrackingEvaluator, TrackingExporter
@@ -163,6 +163,7 @@ class TrackingPipeline:
         ingestion_diagnostics.render(show=False, save=True)
         blob_diagnostics.render(out_dir=out_dir, show=False, save=True)
         exporter.verify_video(ingestion.num_frames)
+        render_person_detections(out_dir, show=False)
 
         model_path = getattr(identifier, "model_path", None)
         model_hash = (

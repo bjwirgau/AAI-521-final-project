@@ -8,6 +8,7 @@ import cv2
 import matplotlib.pyplot as plt
 import numpy as np
 
+from .detection_counts import render_person_detections as render_person_detections
 from .geometry import box_iou, transform_box
 
 
