@@ -1,4 +1,4 @@
-"""Assemble the VisDrone stages as a single-frame streaming pipeline."""
+"""Assemble the VisDrone stages as a single-pass streaming tracking pipeline."""
 
 import hashlib
 from itertools import chain
@@ -19,10 +19,12 @@ class TrackingPipeline:
     """Run ingestion, detection, tracking, evaluation, and export for one clip."""
 
     def __init__(self, cfg, identifier=None):
+        """Validate ``cfg`` and optionally accept an injected ``identifier``."""
         self.cfg = validate_config(cfg)
         self.identifier = identifier
 
     def run(self):
+        """Execute the full streaming pipeline, marking partial runs on failure."""
         ingestion = IngestionSession(self.cfg)
         try:
             with ingestion:
@@ -30,44 +32,58 @@ class TrackingPipeline:
         except BaseException:
             if ingestion.out_dir is not None:
                 (ingestion.out_dir / "INCOMPLETE.txt").write_text(
-                    "Run failed or was interrupted. These partial outputs are not a completed result.",
+                    "Run failed or was interrupted. These partial outputs are "
+                    "not a completed result.",
                     encoding="utf-8",
                 )
             raise
 
     def _project_detections(self, detections, processed):
+        """Project raw-frame detections into stabilized coordinates and filter by mask."""
         transform = processed["raw_to_proc"]
         valid_mask = processed["valid_mask"]
         min_coverage = self.cfg["detector"]["min_valid_coverage"]
         mapped = []
-        for detection in detections:
-            box = transform_box(detection["bbox"], transform, processed["stabilized"].shape)
-            if box[2] > 0 and box[3] > 0 and valid_mask_coverage(valid_mask, box) >= min_coverage:
-                mapped.append({**detection, "raw_bbox": tuple(detection["bbox"]), "bbox": box})
+        for det in detections:
+            box = transform_box(det["bbox"], transform, processed["stabilized"].shape)
+            if (
+                box[2] > 0
+                and box[3] > 0
+                and valid_mask_coverage(valid_mask, box) >= min_coverage
+            ):
+                mapped.append({**det, "raw_bbox": tuple(det["bbox"]), "bbox": box})
         return mapped
 
     def _run(self, ingestion):
+        """Stream all frames through blob, person, tracker, and export stages."""
         cfg = self.cfg
-        first = next(ingestion)  # Check the input before preparing any model.
+        # Verify the input source yields a valid frame before preparing any model.
+        first = next(ingestion)
         identifier = self.identifier
         if identifier is None:
             ModelPreparer(cfg["detector"]).prepare()
             identifier = PersonIdentifier(cfg["detector"])
 
-        out = ingestion.out_dir
+        out_dir = ingestion.out_dir
         source_meta = ingestion.source_meta
         clip_name = source_meta.get("sequence_name") or Path(cfg["source"]).stem
-        (out / "run_config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        (out_dir / "run_config.json").write_text(
+            json.dumps(cfg, indent=2), encoding="utf-8"
+        )
 
         blobs = BlobDetector(cfg["blob"])
         evaluator = TrackingEvaluator(ingestion.gt_rows)
-        blob_diagnostics = BlobDiagnostics(cfg["blob"], has_ground_truth=evaluator.has_ground_truth)
+        blob_diagnostics = BlobDiagnostics(
+            cfg["blob"], has_ground_truth=evaluator.has_ground_truth
+        )
         tracker = MultiTracker(cfg["tracking"], source_meta["fps"])
         exporter = TrackingExporter(
-            out, clip_name,
+            out_dir,
+            clip_name,
             export_predicted=cfg["tracking"]["export_predicted_to_visdrone"],
             preview_every=cfg["save_preview_every"],
         )
+
         previous = None
         frames_since_reset = 0
         total_detections = 0
@@ -76,8 +92,10 @@ class TrackingPipeline:
 
         with exporter:
             for packet in chain([first], ingestion):
-                processed, record = packet["processed"], packet["record"]
+                processed = packet["processed"]
+                record = packet["record"]
                 status = processed["alignment_status"]
+
                 if status in ("cut_reset", "keyframe_reset"):
                     blobs.reset()
                     frames_since_reset = 0
@@ -85,22 +103,36 @@ class TrackingPipeline:
                         tracker.reset(reset_ids=False)
                         evaluator.reset_associations()
                     elif previous is not None:
-                        tracker.remap_tracks(keyframe_canvas_transform(previous, record))
+                        tracker.remap_tracks(
+                            keyframe_canvas_transform(previous, record)
+                        )
 
-                stabilized, valid_mask = processed["stabilized"], processed["valid_mask"]
+                stabilized = processed["stabilized"]
+                valid_mask = processed["valid_mask"]
                 candidates, clean_mask, raw_fg = blobs.detect(stabilized, valid_mask)
                 warmup = frames_since_reset < cfg["blob"]["warmup_frames"]
                 if warmup:
                     candidates = []
                 frames_since_reset += 1
+
                 frame_number = packet["source_frame_num"]
                 blob_stats = blob_diagnostics.observe(
-                    record, stabilized, valid_mask, raw_fg, clean_mask, candidates, warmup,
+                    record,
+                    stabilized,
+                    valid_mask,
+                    raw_fg,
+                    clean_mask,
+                    candidates,
+                    warmup,
                     evaluator.rows_for(frame_number),
                 )
 
-                detections = self._project_detections(identifier.detect(packet["raw"]), processed)
-                detections = blobs.add_motion_evidence(detections, candidates, clean_mask, valid_mask, warmup)
+                detections = self._project_detections(
+                    identifier.detect(packet["raw"]), processed
+                )
+                detections = blobs.add_motion_evidence(
+                    detections, candidates, clean_mask, valid_mask, warmup
+                )
                 blob_diagnostics.record_motion(detections)
                 stats = {**identifier.stats, "after_valid_mask": len(detections)}
                 max_score = max(max_score, stats.get("max_person_score", 0.0))
@@ -110,22 +142,34 @@ class TrackingPipeline:
                 observed = exporter.write_frame(packet, tracks, len(detections))
                 evaluator.observe(frame_number, detections, observed)
                 record.update(
-                    blob_warmup=warmup, blobs=candidates, blob_statistics=blob_stats, detector_stats=stats,
-                    detections=[{k: v for k, v in detection.items() if k != "descriptor"} for detection in detections],
+                    blob_warmup=warmup,
+                    blobs=candidates,
+                    blob_statistics=blob_stats,
+                    detector_stats=stats,
+                    detections=[
+                        {k: v for k, v in det.items() if k != "descriptor"}
+                        for det in detections
+                    ],
                 )
                 previous = record
                 if ingestion.num_frames % 50 == 0:
-                    print(f"{ingestion.num_frames} frames; {total_detections} person detections; "
-                          f"{exporter.track_rows} track rows")
+                    print(
+                        f"{ingestion.num_frames} frames; {total_detections} person "
+                        f"detections; {exporter.track_rows} track rows"
+                    )
 
         ingestion_diagnostics = IngestionDiagnostics(ingestion)
         ingestion_checks = ingestion_diagnostics.verify()
         ingestion_diagnostics.render(show=False, save=True)
-        blob_diagnostics.render(out_dir=out, show=False, save=True)
+        blob_diagnostics.render(out_dir=out_dir, show=False, save=True)
         exporter.verify_video(ingestion.num_frames)
 
         model_path = getattr(identifier, "model_path", None)
-        model_hash = hashlib.sha256(Path(model_path).read_bytes()).hexdigest() if model_path is not None else None
+        model_hash = (
+            hashlib.sha256(Path(model_path).read_bytes()).hexdigest()
+            if model_path is not None
+            else None
+        )
         blob_report = blob_diagnostics.summary()
         summary = {
             "frames": ingestion.num_frames,
@@ -140,19 +184,29 @@ class TrackingPipeline:
             "detector_backend": cfg["detector"]["backend"],
             "model_sha256": model_hash,
             **evaluator.summary(),
-            "blob_visible_recall_post_warmup": blob_report["visible_candidate_recall_post_warmup"],
+            "blob_visible_recall_post_warmup": blob_report[
+                "visible_candidate_recall_post_warmup"
+            ],
             "blob_diagnostics": blob_report,
             "elapsed_s": time.perf_counter() - started,
             "official_metrics": False,
             "ingestion_checks": ingestion_checks,
         }
-        (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        (out_dir / "summary.json").write_text(
+            json.dumps(summary, indent=2), encoding="utf-8"
+        )
         if total_detections == 0:
-            warnings.warn("ZERO person detections. Inspect max_person_score_seen and frames.jsonl; verify model class/layout, view native frames, try tile_size=384 and confidence=0.10 on development data. Do not substitute GT boxes or claim successful person tracking.", stacklevel=2)
+            warnings.warn(
+                "ZERO person detections. Inspect max_person_score_seen and "
+                "frames.jsonl; verify model class/layout, view native frames, "
+                "try tile_size=384 and confidence=0.10 on development data. "
+                "Do not substitute GT boxes or claim successful person tracking.",
+                stacklevel=2,
+            )
         print(json.dumps(summary, indent=2))
-        print("Results:", out)
+        print("Results:", out_dir)
         return {
-            "output_dir": out,
+            "output_dir": out_dir,
             "summary": summary,
             "previews": exporter.previews,
             "ingestion": ingestion,

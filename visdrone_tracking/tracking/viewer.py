@@ -29,6 +29,8 @@ def annotated_playback_path(run_dir):
                 check=True, capture_output=True, text=True,
             )
         except subprocess.CalledProcessError as error:
-            raise RuntimeError(f"Could not prepare {source} for playback. {error.stderr.strip()}") from error
+            raise RuntimeError(
+                f"Could not prepare {source} for playback. {error.stderr.strip()}"
+            ) from error
         candidate.replace(playback)
     return playback

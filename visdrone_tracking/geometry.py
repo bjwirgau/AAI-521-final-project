@@ -1,71 +1,140 @@
 """Coordinate transforms and XYWH box geometry shared by pipeline stages."""
 
+import cv2
 import numpy as np
 
 
 def scale_matrix(sx, sy):
-    return np.array([[sx, 0.0, 0.0], [0.0, sy, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
-
-
-def affine_2x3_to_3x3(M_2x3):
-    M = np.eye(3, dtype=np.float64)
-    M[:2, :] = M_2x3
-    return M
-
-
-def invert_3x3(M):
-    return np.linalg.inv(np.asarray(M, dtype=np.float64))
-
-
-def transform_box(box_xywh, M_3x3, clip_shape=None):
-    """Transform an (x, y, w, h) box by a 3x3 matrix and return enclosing (x, y, w, h)."""
-    x, y, w, h = map(float, box_xywh)
-    corners = np.array(
-        [[x, y, 1.0], [x + w, y, 1.0], [x, y + h, 1.0], [x + w, y + h, 1.0]],
+    """Return a 3x3 homogeneous scaling matrix for horizontal/vertical factors."""
+    return np.array(
+        [[sx, 0.0, 0.0], [0.0, sy, 0.0], [0.0, 0.0, 1.0]],
         dtype=np.float64,
     )
-    mapped = (np.asarray(M_3x3, dtype=np.float64) @ corners.T).T
+
+
+def affine_2x3_to_3x3(matrix_2x3):
+    """Promote an OpenCV 2x3 affine matrix to a 3x3 homogeneous matrix."""
+    matrix = np.eye(3, dtype=np.float64)
+    matrix[:2, :] = matrix_2x3
+    return matrix
+
+
+def invert_3x3(matrix):
+    """Compute the matrix inverse of a 3x3 homogeneous transform."""
+    return np.linalg.inv(np.asarray(matrix, dtype=np.float64))
+
+
+def transform_box(box_xywh, matrix_3x3, clip_shape=None):
+    """Transform an ``(x, y, w, h)`` box through a 3x3 matrix.
+
+    Projects all four corners and returns the axis-aligned enclosing
+    ``(x, y, w, h)`` box, optionally clipped to ``clip_shape`` (``H, W[, C]``).
+    """
+    x, y, width, height = map(float, box_xywh)
+    corners = np.array(
+        [
+            [x, y, 1.0],
+            [x + width, y, 1.0],
+            [x, y + height, 1.0],
+            [x + width, y + height, 1.0],
+        ],
+        dtype=np.float64,
+    )
+    mapped = (np.asarray(matrix_3x3, dtype=np.float64) @ corners.T).T
     mapped = mapped[:, :2] / mapped[:, 2:3]
-    x1, y1 = float(mapped[:, 0].min()), float(mapped[:, 1].min())
-    x2, y2 = float(mapped[:, 0].max()), float(mapped[:, 1].max())
+    x1 = float(mapped[:, 0].min())
+    y1 = float(mapped[:, 1].min())
+    x2 = float(mapped[:, 0].max())
+    y2 = float(mapped[:, 1].max())
     if clip_shape is not None:
-        H, W = clip_shape[:2]
-        x1 = max(0.0, min(float(W), x1))
-        y1 = max(0.0, min(float(H), y1))
-        x2 = max(0.0, min(float(W), x2))
-        y2 = max(0.0, min(float(H), y2))
+        img_h, img_w = clip_shape[:2]
+        x1 = max(0.0, min(float(img_w), x1))
+        y1 = max(0.0, min(float(img_h), y1))
+        x2 = max(0.0, min(float(img_w), x2))
+        y2 = max(0.0, min(float(img_h), y2))
     return (x1, y1, max(0.0, x2 - x1), max(0.0, y2 - y1))
 
 
-def clip_box(box,shape):
-    return tuple(transform_box(box,np.eye(3),clip_shape=shape))
+def project_box_array(boxes, matrix_3x3):
+    """Vectorized projection of ``(N, 4)`` XYWH boxes through a 3x3 transform.
 
-def box_iou(a,b):
-    x=max(a[0],b[0]); y=max(a[1],b[1])
-    w=max(0.,min(a[0]+a[2],b[0]+b[2])-x)
-    h=max(0.,min(a[1]+a[3],b[1]+b[3])-y)
-    inter=w*h; union=max(0.,a[2]*a[3])+max(0.,b[2]*b[3])-inter
-    return inter/union if union>0 else 0.
+    Returns an ``(N, 4)`` float64 array of axis-aligned enclosing XYWH boxes.
+    """
+    arr = np.asarray(boxes, dtype=np.float64).reshape(-1, 4)
+    if not len(arr):
+        return arr
+    origin = arr[:, :2]
+    size = arr[:, 2:]
+    corners = np.stack(
+        (origin, origin + size * (1, 0), origin + size * (0, 1), origin + size),
+        axis=1,
+    )
+    mapped = cv2.perspectiveTransform(
+        corners.reshape(-1, 1, 2),
+        np.asarray(matrix_3x3, dtype=np.float64),
+    ).reshape(-1, 4, 2)
+    lower = mapped.min(axis=1)
+    upper = mapped.max(axis=1)
+    return np.hstack((lower, upper - lower))
 
-def prediction_coverage(pred,region):
-    x=max(pred[0],region[0]); y=max(pred[1],region[1])
-    w=max(0.,min(pred[0]+pred[2],region[0]+region[2])-x)
-    h=max(0.,min(pred[1]+pred[3],region[1]+region[3])-y)
-    return w*h/max(pred[2]*pred[3],1e-12)
 
-def valid_mask_coverage(mask,box):
-    x,y,w,h=clip_box(box,mask.shape)
-    x1,y1=int(np.floor(x)),int(np.floor(y))
-    x2,y2=int(np.ceil(x+w)),int(np.ceil(y+h))
-    return float(np.mean(mask[y1:y2,x1:x2]>0)) if x2>x1 and y2>y1 else 0.
+def clip_box(box, shape):
+    """Clip an ``(x, y, w, h)`` box to image bounds defined by ``shape``."""
+    return tuple(transform_box(box, np.eye(3), clip_shape=shape))
+
+
+def box_iou(box_a, box_b):
+    """Compute Intersection-over-Union (IoU) between two XYWH bounding boxes."""
+    x1 = max(box_a[0], box_b[0])
+    y1 = max(box_a[1], box_b[1])
+    width = max(0.0, min(box_a[0] + box_a[2], box_b[0] + box_b[2]) - x1)
+    height = max(0.0, min(box_a[1] + box_a[3], box_b[1] + box_b[3]) - y1)
+    intersection = width * height
+    area_a = max(0.0, box_a[2] * box_a[3])
+    area_b = max(0.0, box_b[2] * box_b[3])
+    union = area_a + area_b - intersection
+    return intersection / union if union > 0.0 else 0.0
+
+
+def prediction_coverage(pred_box, region_box):
+    """Return the fraction of ``pred_box`` area covered by ``region_box``."""
+    x1 = max(pred_box[0], region_box[0])
+    y1 = max(pred_box[1], region_box[1])
+    width = max(0.0, min(pred_box[0] + pred_box[2], region_box[0] + region_box[2]) - x1)
+    height = max(
+        0.0, min(pred_box[1] + pred_box[3], region_box[1] + region_box[3]) - y1
+    )
+    return (width * height) / max(pred_box[2] * pred_box[3], 1e-12)
+
+
+def valid_mask_coverage(valid_mask, box):
+    """Return the fraction of valid (> 0) pixels inside an XYWH box."""
+    x, y, width, height = clip_box(box, valid_mask.shape)
+    x1 = int(np.floor(x))
+    y1 = int(np.floor(y))
+    x2 = int(np.ceil(x + width))
+    y2 = int(np.ceil(y + height))
+    if x2 <= x1 or y2 <= y1:
+        return 0.0
+    return float(np.mean(valid_mask[y1:y2, x1:x2] > 0))
 
 
 def box_center(box):
-    x,y,w,h=box
-    return np.array([x+w/2,y+h/2],np.float32)
+    """Return the ``[cx, cy]`` float32 center of an XYWH bounding box."""
+    x, y, width, height = box
+    return np.array([x + width / 2.0, y + height / 2.0], dtype=np.float32)
 
-def keyframe_canvas_transform(prev_rec,curr_rec):
-    # previous canvas -> previous resized -> current resized -> current canvas
-    return (np.asarray(curr_rec["raw_to_proc"]) @ np.asarray(curr_rec["resized_to_raw"])
-            @ np.asarray(curr_rec["prev_to_curr"]) @ np.linalg.inv(np.asarray(prev_rec["resized_to_raw"]))
-            @ np.asarray(prev_rec["proc_to_raw"]))
+
+def keyframe_canvas_transform(prev_rec, curr_rec):
+    """Compose the 3x3 transform mapping previous stabilized canvas to current canvas.
+
+    Chain: previous canvas -> previous raw -> previous resized -> current resized
+    -> current raw -> current canvas.
+    """
+    return (
+        np.asarray(curr_rec["raw_to_proc"], dtype=np.float64)
+        @ np.asarray(curr_rec["resized_to_raw"], dtype=np.float64)
+        @ np.asarray(curr_rec["prev_to_curr"], dtype=np.float64)
+        @ np.linalg.inv(np.asarray(prev_rec["resized_to_raw"], dtype=np.float64))
+        @ np.asarray(prev_rec["proc_to_raw"], dtype=np.float64)
+    )
