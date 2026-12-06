@@ -11,6 +11,7 @@ import numpy as np
 from visdrone_tracking.config import default_config
 from visdrone_tracking.pipeline import TrackingPipeline
 from visdrone_tracking.tracking import Track, TrackingExporter
+from visdrone_tracking.tracking.viewer import annotated_playback_path
 
 from .fixtures import detection, image_config, write_images
 
@@ -125,6 +126,25 @@ class PipelineTests(unittest.TestCase):
             self.assertFalse(json.loads((out / "manifest.json").read_text())["complete"])
             self.assertEqual(len((out / "frames.jsonl").read_text().splitlines()), 2)
             self.assertFalse((out / "summary.json").exists())
+
+    def test_playback_preserves_all_frames_and_fps(self):
+        with TemporaryDirectory() as tmp:
+            self.require_video_encoder(Path(tmp))
+            levels = (40, 70, 100, 130, 160)
+            cfg = image_config(tmp, frames=levels)
+            result = TrackingPipeline(cfg, identifier=FixtureIdentifier()).run()
+            playback = annotated_playback_path(result["output_dir"])
+            capture = cv2.VideoCapture(str(playback))
+            try:
+                self.assertTrue(capture.isOpened())
+                self.assertAlmostEqual(capture.get(cv2.CAP_PROP_FPS), result["summary"]["fps"])
+                for level in levels:
+                    valid, frame = capture.read()
+                    self.assertTrue(valid)
+                    self.assertAlmostEqual(np.median(frame[-20:, -20:]), level, delta=5)
+                self.assertFalse(capture.read()[0])
+            finally:
+                capture.release()
 
     def test_missing_source_is_detected_before_model_preparation(self):
         with TemporaryDirectory() as tmp:
