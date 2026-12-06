@@ -1,8 +1,73 @@
-"""Default configuration values and validation for the VisDrone tracking pipeline."""
+"""Default configuration values, validation, and portable path helpers."""
 
+import copy
 from pathlib import Path
+import tempfile
 
 import numpy as np
+
+PACKAGE_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def portable_path(path, root=None):
+    """Format ``path`` as a portable POSIX string without exposing local user dirs.
+
+    Paths inside ``root`` (defaulting to the repository root) become relative
+    POSIX paths (e.g. ``outputs/merged_tracking/...``). Paths inside the system
+    temp directory become ``<temp>/...``; other paths inside the user home
+    become ``~/...``. Never climbs outside ``root`` with ``../../Users/...``.
+    """
+    if path is None:
+        return None
+    raw = str(path)
+    if not raw:
+        return raw
+
+    target = Path(raw)
+    base = Path(root) if root is not None else PACKAGE_PROJECT_ROOT
+    try:
+        resolved_target = target.resolve()
+        resolved_base = base.resolve()
+        rel = resolved_target.relative_to(resolved_base)
+        return rel.as_posix() or "."
+    except (OSError, ValueError):
+        pass
+
+    try:
+        resolved_target = target.resolve()
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        rel_tmp = resolved_target.relative_to(temp_root)
+        return f"<temp>/{rel_tmp.as_posix()}" if rel_tmp.parts else "<temp>"
+    except (OSError, ValueError):
+        pass
+
+    try:
+        resolved_target = target.resolve()
+        home_root = Path.home().resolve()
+        rel_home = resolved_target.relative_to(home_root)
+        return f"~/{rel_home.as_posix()}" if rel_home.parts else "~"
+    except (OSError, ValueError):
+        pass
+
+    # Fallback for external drives/roots: keep at most the final two segments.
+    posix_parts = [p for p in target.parts if p not in ("/", "\\") and not p.endswith(":")]
+    if len(posix_parts) > 2:
+        return "/".join(posix_parts[-2:])
+    return target.as_posix()
+
+
+def sanitize_config_paths(cfg, root=None):
+    """Return a deep copy of ``cfg`` with local filesystem paths sanitized."""
+    clean = copy.deepcopy(cfg)
+    for key in ("visdrone_root", "source", "output_root"):
+        if key in clean and clean[key] is not None:
+            clean[key] = portable_path(clean[key], root=root)
+    detector = clean.get("detector")
+    if isinstance(detector, dict):
+        for key in ("weights", "onnx"):
+            if key in detector and detector[key] is not None:
+                detector[key] = portable_path(detector[key], root=root)
+    return clean
 
 
 def default_config(project_root):
@@ -32,6 +97,10 @@ def default_config(project_root):
         "min_inlier_ratio": 0.45,
         "min_valid_fraction": 0.70,
         "max_frame_jump_px": 90.0,
+        "max_warp_drift_px": 45.0,
+        "min_alignment_scale": 0.85,
+        "max_alignment_scale": 1.15,
+        "max_warp_fallback_frames": 8,
         "output_root": str(outputs_dir / "merged_tracking"),
         "save_preview_every": 100,
         "ingestion": {
@@ -82,9 +151,11 @@ def default_config(project_root):
             "max_lost_seconds": 1.5,
             "max_tentative_misses": 1,
             "gate_pixels": 60.0,
+            "iou_weight": 0.0,
             "use_appearance": True,
             "appearance_gate": 0.80,
             "appearance_weight": 0.25,
+            "descriptor_ema_alpha": 0.20,
             "export_predicted_to_visdrone": False,
         },
     }
@@ -152,6 +223,10 @@ def validate_config(cfg):
         raise ValueError("Invalid tracker settings")
     if not 0 <= trk["appearance_weight"] <= 1 or not 0 <= trk["appearance_gate"] <= 1:
         raise ValueError("Invalid appearance settings")
+    if not 0 <= trk.get("iou_weight", 0.35) <= 1:
+        raise ValueError("Invalid tracker iou_weight")
+    if not 0 < trk.get("descriptor_ema_alpha", 0.20) <= 1:
+        raise ValueError("Invalid tracker descriptor_ema_alpha")
 
     # Validate foreground blob detector parameters.
     blob = cfg["blob"]
@@ -171,6 +246,14 @@ def validate_config(cfg):
         or not 0 < cfg["min_valid_fraction"] <= 1
     ):
         raise ValueError("Invalid alignment settings")
+    if cfg.get("max_warp_drift_px", 20.0) <= 0:
+        raise ValueError("max_warp_drift_px must be positive")
+    min_scale = cfg.get("min_alignment_scale", 0.85)
+    max_scale = cfg.get("max_alignment_scale", 1.15)
+    if not (0 < min_scale <= 1.0 <= max_scale):
+        raise ValueError("Invalid alignment scale bounds")
+    if not _is_nonnegative_int(cfg.get("max_warp_fallback_frames", 2)):
+        raise ValueError("max_warp_fallback_frames must be a nonnegative integer")
 
     # Validate ingestion session options.
     ingestion = cfg.get("ingestion", {})
