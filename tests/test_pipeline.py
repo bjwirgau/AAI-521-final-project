@@ -1,0 +1,136 @@
+import csv
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+import cv2
+import numpy as np
+
+from visdrone_tracking.config import default_config
+from visdrone_tracking.pipeline import TrackingPipeline
+from visdrone_tracking.tracking import Track, TrackingExporter
+
+from .fixtures import detection, image_config, write_images
+
+
+class FixtureIdentifier:
+    """Controlled detections with a one-frame gap or an optional failure."""
+
+    def __init__(self, fail_on=None):
+        self.frame_count = 0
+        self.fail_on = fail_on
+        self.stats = {}
+
+    def detect(self, raw):
+        self.frame_count += 1
+        if self.frame_count == self.fail_on:
+            raise RuntimeError("fixture detector failure")
+        if self.frame_count == 2:
+            self.stats = {"max_person_score": 0.0}
+            return []
+        self.stats = {"max_person_score": 0.8}
+        return [detection()]
+
+
+def read_csv(path):
+    with path.open(newline="", encoding="utf-8") as stream:
+        return list(csv.DictReader(stream))
+
+
+class TrackingExporterTests(unittest.TestCase):
+    def test_pad_odd_frames_and_export_predicted_rows_with_placeholder(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            writer = Mock()
+            source = np.zeros((61, 81, 3), dtype=np.uint8)
+            packet = {
+                "raw": source, "frame_idx": 0, "source_frame_num": 1, "time_s": 0.0, "fps": 10.0,
+                "processed": {"proc_to_raw": np.eye(3), "alignment_status": "reference"},
+            }
+            track = Track(1, detection(), fps=10, min_hits=1)
+            with patch("visdrone_tracking.tracking.export.cv2.VideoWriter", return_value=writer) as open_video:
+                with TrackingExporter(root, "sample", export_predicted=True, preview_every=1) as exporter:
+                    self.assertEqual(exporter.write_frame(packet, [track], 1), [(1, detection()["bbox"])])
+                    track.predict()
+                    packet.update(frame_idx=1, source_frame_num=2, time_s=0.1)
+                    self.assertEqual(exporter.write_frame(packet, [track], 0), [])
+            self.assertEqual(open_video.call_args.args[-1], (82, 62))
+            self.assertEqual(writer.write.call_args.args[0].shape, (62, 82, 3))
+            writer.release.assert_called_once()
+            rows = read_csv(root / "tracks.csv")
+            self.assertEqual(rows[1]["state"], "predicted")
+            self.assertEqual(rows[1]["score"], "")
+            predictions = (root / "sample.txt").read_text().splitlines()
+            self.assertEqual(predictions[1].split(",")[6], "1.0")
+
+
+class PipelineTests(unittest.TestCase):
+    def require_video_encoder(self, root):
+        probe = cv2.VideoWriter(str(root / "probe.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (64, 64))
+        ready = probe.isOpened()
+        probe.release()
+        if not ready:
+            self.skipTest("OpenCV's mp4v encoder is unavailable")
+
+    def test_labeled_clip_exports_in_original_coordinates_and_keeps_short_gap_id(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.require_video_encoder(root)
+            cfg = default_config(root)
+            dataset = root / "test_dataset"
+            write_images(dataset / "sequences" / "fixture")
+            annotation = dataset / "annotations" / "fixture.txt"
+            annotation.parent.mkdir()
+            annotation.write_text(
+                "".join(f"{i},7,12,12,20,32,1,1,0,0\n" for i in range(1, 4)), encoding="utf-8",
+            )
+            cfg.update(visdrone_root=str(dataset), visdrone_sequence="fixture",
+                       jpg_fps=10.0, target_width=80, stabilize=False)
+            cfg["tracking"]["min_hits"] = 1
+            cfg["ingestion"]["export_ground_truth_csv"] = True
+            result = TrackingPipeline(cfg, identifier=FixtureIdentifier()).run()
+            out, summary = result["output_dir"], result["summary"]
+            self.assertEqual((summary["frames"], summary["detections"], summary["track_rows"]), (3, 2, 3))
+            self.assertEqual(summary["diagnostic_detection_all"]["fn"], 1)
+            self.assertEqual(summary["diagnostic_id_matched_observations"], 2)
+            self.assertEqual(summary["diagnostic_id_switches"], 0)
+            rows = read_csv(out / "tracks.csv")
+            self.assertEqual([r["state"] for r in rows], ["observed", "predicted", "observed"])
+            self.assertEqual({r["track_id"] for r in rows}, {"1"})
+            self.assertEqual(rows[0]["x"], "6.0")
+            self.assertEqual(rows[0]["raw_x"], "12.0")
+            self.assertEqual(rows[1]["score"], "")
+            mot = (out / "fixture.txt").read_text().splitlines()
+            self.assertEqual([line.split(",")[0] for line in mot], ["1", "3"])
+            self.assertEqual(read_csv(out / "ground_truth.csv")[0]["gt_id"], "7")
+            frame_rows = [json.loads(line) for line in (out / "frames.jsonl").read_text().splitlines()]
+            self.assertEqual(len(frame_rows), 3)
+            self.assertEqual(frame_rows[0]["detector_stats"]["after_valid_mask"], 1)
+            self.assertNotIn("descriptor", frame_rows[0]["detections"][0])
+            for name in ("annotated.mp4", "ingestion_diagnostics.png", "blob_diagnostics.png",
+                         "summary.json", "run_config.json"):
+                self.assertGreater((out / name).stat().st_size, 0)
+
+    def test_detector_error_marks_partial_run_and_closes_manifest_and_frames(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.require_video_encoder(root)
+            cfg = image_config(root)
+            with self.assertRaisesRegex(RuntimeError, "fixture detector failure"):
+                TrackingPipeline(cfg, identifier=FixtureIdentifier(fail_on=2)).run()
+            out, = Path(cfg["output_root"]).iterdir()
+            self.assertIn("Run failed", (out / "INCOMPLETE.txt").read_text())
+            self.assertFalse(json.loads((out / "manifest.json").read_text())["complete"])
+            self.assertEqual(len((out / "frames.jsonl").read_text().splitlines()), 2)
+            self.assertFalse((out / "summary.json").exists())
+
+    def test_missing_source_is_detected_before_model_preparation(self):
+        with TemporaryDirectory() as tmp:
+            cfg = image_config(tmp)
+            cfg["source"] = str(Path(tmp) / "missing")
+            with patch("visdrone_tracking.pipeline.ModelPreparer") as prepare:
+                with self.assertRaises(FileNotFoundError):
+                    TrackingPipeline(cfg).run()
+            prepare.assert_not_called()
