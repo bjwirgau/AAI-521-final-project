@@ -7,9 +7,13 @@ from pathlib import Path
 import time
 import warnings
 
-from .config import validate_config
+from .config import portable_path, sanitize_config_paths, validate_config
 from .detection import BlobDetector, ModelPreparer, PersonIdentifier
-from .diagnostics import BlobDiagnostics, IngestionDiagnostics, render_person_detections
+from .diagnostics import (
+    BlobDiagnostics,
+    IngestionDiagnostics,
+    render_person_detections,
+)
 from .geometry import keyframe_canvas_transform, transform_box, valid_mask_coverage
 from .ingestion import IngestionSession
 from .tracking import MultiTracker, TrackingEvaluator, TrackingExporter
@@ -23,12 +27,12 @@ class TrackingPipeline:
         self.cfg = validate_config(cfg)
         self.identifier = identifier
 
-    def run(self):
+    def run(self, *, verbose=True):
         """Execute the full streaming pipeline, marking partial runs on failure."""
         ingestion = IngestionSession(self.cfg)
         try:
             with ingestion:
-                return self._run(ingestion)
+                return self._run(ingestion, verbose=verbose)
         except BaseException:
             if ingestion.out_dir is not None:
                 (ingestion.out_dir / "INCOMPLETE.txt").write_text(
@@ -54,7 +58,7 @@ class TrackingPipeline:
                 mapped.append({**det, "raw_bbox": tuple(det["bbox"]), "bbox": box})
         return mapped
 
-    def _run(self, ingestion):
+    def _run(self, ingestion, *, verbose=True):
         """Stream all frames through blob, person, tracker, and export stages."""
         cfg = self.cfg
         # Verify the input source yields a valid frame before preparing any model.
@@ -68,7 +72,7 @@ class TrackingPipeline:
         source_meta = ingestion.source_meta
         clip_name = source_meta.get("sequence_name") or Path(cfg["source"]).stem
         (out_dir / "run_config.json").write_text(
-            json.dumps(cfg, indent=2), encoding="utf-8"
+            json.dumps(sanitize_config_paths(cfg), indent=2), encoding="utf-8"
         )
 
         blobs = BlobDetector(cfg["blob"])
@@ -152,16 +156,16 @@ class TrackingPipeline:
                     ],
                 )
                 previous = record
-                if ingestion.num_frames % 50 == 0:
+                if verbose and ingestion.num_frames % 50 == 0:
                     print(
                         f"{ingestion.num_frames} frames; {total_detections} person "
                         f"detections; {exporter.track_rows} track rows"
                     )
 
         ingestion_diagnostics = IngestionDiagnostics(ingestion)
-        ingestion_checks = ingestion_diagnostics.verify()
-        ingestion_diagnostics.render(show=False, save=True)
-        blob_diagnostics.render(out_dir=out_dir, show=False, save=True)
+        ingestion_checks = ingestion_diagnostics.verify(verbose=verbose)
+        ingestion_diagnostics.render(show=False, save=True, verbose=False)
+        blob_diagnostics.render(out_dir=out_dir, show=False, save=True, verbose=False)
         exporter.verify_video(ingestion.num_frames)
         render_person_detections(out_dir, show=False)
 
@@ -204,8 +208,9 @@ class TrackingPipeline:
                 "Do not substitute GT boxes or claim successful person tracking.",
                 stacklevel=2,
             )
-        print(json.dumps(summary, indent=2))
-        print("Results:", out_dir)
+        if verbose:
+            print(json.dumps(summary, indent=2))
+            print("Results:", portable_path(out_dir))
         return {
             "output_dir": out_dir,
             "summary": summary,

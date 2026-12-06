@@ -19,7 +19,7 @@ class IngestionDiagnostics:
         """Bind diagnostics to an ``IngestionSession`` instance."""
         self.session = session
 
-    def verify(self):
+    def verify(self, *, verbose=True):
         """Check completion, binary validity masks, JSONL line count, and inverse error."""
         session = self.session
         if not session.complete:
@@ -51,21 +51,23 @@ class IngestionDiagnostics:
         if lines != session.num_frames:
             raise AssertionError("Metadata log frame count mismatch")
 
-        print(
-            "PASS: Person 1 ingestion count, mask and sampled point inverse checks "
-            f"(max error={max_error:.2e}px)"
-        )
+        if verbose:
+            print(
+                "PASS: Ingestion count, mask and sampled point inverse checks "
+                f"(max error={max_error:.2e}px)"
+            )
         return {
             "frames": session.num_frames,
             "max_sampled_point_inverse_error": max_error,
             "metadata_rows": lines,
         }
 
-    def render(self, show=True, save=True):
+    def render(self, show=True, save=True, *, verbose=True):
         """Plot stabilization, validity, GT overlays, and per-frame alignment quality."""
         session = self.session
         if not session.samples:
-            print("No ingestion samples available; process at least one frame first.")
+            if verbose:
+                print("No ingestion samples available; process at least one frame first.")
             return None
 
         sample = min(session.samples, key=lambda item: item["record"]["valid_fraction"])
@@ -159,11 +161,12 @@ class IngestionDiagnostics:
         else:
             plt.close(fig)
 
-        print(
-            f"Ingestion: {session.num_frames} frames | {dict(session.status_counts)} | "
-            f"{len(session.samples)} diagnostic samples retained | "
-            f"{session.cache_count} frame cache files"
-        )
+        if verbose:
+            print(
+                f"Ingestion: {session.num_frames} frames | {dict(session.status_counts)} | "
+                f"{len(session.samples)} diagnostic samples retained | "
+                f"{session.cache_count} frame cache files"
+            )
         return fig
 
 
@@ -306,10 +309,11 @@ class BlobDiagnostics:
             "retained_image_samples": len(self.samples),
         }
 
-    def render(self, out_dir=None, show=True, save=True):
+    def render(self, out_dir=None, show=True, save=True, *, verbose=True):
         """Render sampled frame/mask triplets and frame-by-frame blob trends."""
         if not self.samples:
-            print("No blob samples: run the pipeline first.")
+            if verbose:
+                print("No blob samples: run the pipeline first.")
             return None
 
         samples = self.samples
@@ -383,5 +387,6 @@ class BlobDiagnostics:
             plt.show()
         else:
             plt.close(fig)
-        print("Person 2 blob summary:", json.dumps(report, indent=2))
+        if verbose:
+            print("Blob summary:", json.dumps(report, indent=2))
         return fig
