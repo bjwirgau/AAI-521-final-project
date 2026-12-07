@@ -7,7 +7,12 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from visdrone_tracking.config import default_config, validate_config
+from visdrone_tracking.config import (
+    default_config,
+    portable_path,
+    sanitize_config_paths,
+    validate_config,
+)
 from visdrone_tracking.diagnostics import IngestionDiagnostics
 from visdrone_tracking.geometry import transform_box
 from visdrone_tracking.ingestion import CameraMotionPreprocessor, FrameSource, IngestionSession, VisDroneDataset
@@ -33,6 +38,20 @@ class ConfigTests(unittest.TestCase):
         cfg["ingestion"]["cache_frames"] = "invalid"
         with self.assertRaisesRegex(ValueError, "cache_frames"):
             validate_config(cfg)
+
+    def test_portable_path_and_config_sanitization(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inner = root / "outputs" / "run_a"
+            self.assertEqual(portable_path(inner, root=root), "outputs/run_a")
+            self.assertTrue(portable_path(root / "x", root=Path.cwd()).startswith("<temp>"))
+            cfg = default_config(root)
+            orig_root = cfg["visdrone_root"]
+            sanitized = sanitize_config_paths(cfg, root=root)
+            self.assertEqual(cfg["visdrone_root"], orig_root)
+            self.assertEqual(sanitized["visdrone_root"], "data/raw/VisDrone2019-MOT-val")
+            self.assertEqual(sanitized["detector"]["weights"], "models/yolov8s.pt")
+            self.assertNotIn("\\", sanitized["output_root"])
 
 
 class FrameSourceTests(unittest.TestCase):
@@ -162,6 +181,26 @@ class PreprocessingTests(unittest.TestCase):
             result = prep.process(image)
         self.assertEqual(result["alignment_status"], "keyframe_reset")
         self.assertEqual(result["valid_fraction"], 1.0)
+
+    def test_warp_consistency_guard_uses_bounded_fallback_then_resets(self):
+        cfg = {
+            **default_config("."),
+            "target_width": None,
+            "max_warp_drift_px": 15.0,
+            "max_warp_fallback_frames": 1,
+        }
+        prep = CameraMotionPreprocessor(cfg)
+        image = np.zeros((300, 400, 3), dtype=np.uint8)
+        prep.process(image)
+        unit = np.float32([[1, 0, 0], [0, 1, 0]])
+        snap = np.float32([[1, 0, 40], [0, 1, 0]])  # valid_fraction=0.90 >= 0.70, drift=40 > 15
+        with patch.object(prep, "_match_affine", side_effect=[(unit, 1.0, 20), (snap, 1.0, 20)]):
+            fb = prep.process(image)
+        self.assertEqual(fb["alignment_status"], "aligned")
+        np.testing.assert_allclose(fb["raw_to_proc"][:2, 2], [0.0, 0.0], atol=1e-6)
+        with patch.object(prep, "_match_affine", side_effect=[(unit, 1.0, 20), (snap, 1.0, 20)]):
+            reset = prep.process(image)
+        self.assertEqual(reset["alignment_status"], "keyframe_reset")
 
 
 class IngestionTests(unittest.TestCase):

@@ -6,6 +6,7 @@ import unittest
 import cv2
 import numpy as np
 
+from visdrone_tracking.config import portable_path
 from visdrone_tracking.tracking.blob_baseline import (
     compare_blob_detector,
     evaluate_frozen_blob_detector,
@@ -41,9 +42,7 @@ class BlobBaselineTests(unittest.TestCase):
                 self.make_run(root, sequence) for sequence in ("train", "validation", "test")
             )
             output = root / "validated"
-            protocol = fit_validated_blob_detector(
-                [train], [validation], output, dataset_root=root
-            )
+            protocol = fit_validated_blob_detector([train], [validation], output)
             self.assertEqual(len(protocol["validation_trials"]), 4)
             self.assertEqual(protocol["selected_c"], 0.01)
             self.assertFalse((output / "comparison.json").exists())
@@ -52,7 +51,7 @@ class BlobBaselineTests(unittest.TestCase):
 
             model = output / "blob_person_svm.xml"
             frozen = model.read_bytes()
-            report = evaluate_frozen_blob_detector([test], output, dataset_root=root)
+            report = evaluate_frozen_blob_detector([test], output)
             self.assertEqual(report["test_runs"][0]["sequence"], "test")
             self.assertEqual(report["selected_c"], protocol["selected_c"])
             self.assertEqual(model.read_bytes(), frozen)
@@ -84,6 +83,8 @@ class BlobBaselineTests(unittest.TestCase):
             })
         (directory / "manifest.json").write_text(json.dumps({
             "clip_name": sequence, "source_mode": "visdrone", "complete": True,
+            "source_desc": portable_path(images),
+            "source_annotation_file": portable_path(annotation),
             "raw_size": [112, 72], "num_frames": 2,
         }))
         (directory / "frames.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))

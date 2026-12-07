@@ -10,6 +10,7 @@ import time
 
 import numpy as np
 
+from ..config import portable_path, sanitize_config_paths
 from .preprocessing import CameraMotionPreprocessor
 from .sources import FrameSource
 
@@ -91,7 +92,7 @@ class IngestionSession:
                 / "annotations"
                 / f"{self.source_meta['sequence_name']}.txt"
             )
-            ann_path = str(ann.resolve()) if ann.is_file() else None
+            ann_path = portable_path(ann) if ann.is_file() else None
 
         gt_file = None
         if self.options.get("export_ground_truth_csv", False) and self.gt_rows is not None:
@@ -107,7 +108,7 @@ class IngestionSession:
         self.manifest = {
             "clip_name": clip_name,
             "source_mode": self.cfg["mode"],
-            "source_desc": self.source_meta["source_desc"],
+            "source_desc": portable_path(self.source_meta["source_desc"]),
             "fps": self.source_meta["fps"],
             "fps_is_assumed": self.source_meta["fps_is_assumed"],
             "raw_size": list(reversed(self.prep.raw_shape))
@@ -131,7 +132,7 @@ class IngestionSession:
             ],
             "temporal_average_frames": self.seg_count,
             "elapsed_s": time.perf_counter() - self.started,
-            "config": self.cfg,
+            "config": sanitize_config_paths(self.cfg),
         }
         (self.out_dir / "manifest.json").write_text(
             json.dumps(self.manifest, indent=2),

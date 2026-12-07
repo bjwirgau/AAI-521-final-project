@@ -19,7 +19,29 @@ class CameraMotionPreprocessor:
         self.ref_features = None
         self.prev_features = None
         self.prev_thumbnail = None
-        self.last_warp = None
+        self.prev_warp = np.eye(3, dtype=np.float64)
+        self.fallback_streak = 0
+
+    @staticmethod
+    def _affine_scale(matrix_2x3):
+        """Return the isotropic similarity scale factor of a 2x3 affine matrix."""
+        return float(np.hypot(matrix_2x3[0, 0], matrix_2x3[1, 0]))
+
+    @staticmethod
+    def _max_corner_drift(warp_3x3, prev_to_curr, prev_warp, proc_w, proc_h):
+        """Measure max corner discrepancy (px) between keyframe warp and frame motion."""
+        corners = np.array(
+            [
+                [0.0, 0.0, 1.0],
+                [float(proc_w), 0.0, 1.0],
+                [0.0, float(proc_h), 1.0],
+                [float(proc_w), float(proc_h), 1.0],
+            ],
+            dtype=np.float64,
+        )
+        expected = (prev_warp @ corners.T)[:2]
+        actual = ((warp_3x3 @ prev_to_curr) @ corners.T)[:2]
+        return float(np.max(np.linalg.norm(actual - expected, axis=0)))
 
     def _match_affine(self, kp_src, des_src, kp_dst, des_dst):
         """Estimate a similarity (partial affine) transform via Lowe ratio + RANSAC."""
@@ -52,6 +74,32 @@ class CameraMotionPreprocessor:
         if matrix is None or inliers is None:
             return None, 0.0, len(good)
         return matrix, float(inliers.mean()), len(good)
+
+    def _try_fallback_warp(self, resized, full_valid, prev_to_curr, min_scale, max_scale):
+        """Bridge brief keyframe-RANSAC glitches with bounded frame-to-frame chaining."""
+        max_fallback = int(self.cfg.get("max_warp_fallback_frames", 8))
+        if (
+            self.fallback_streak >= max_fallback
+            or abs(float(np.linalg.det(prev_to_curr[:2, :2]))) <= 1e-6
+        ):
+            return None
+        fb_warp = self.prev_warp @ invert_3x3(prev_to_curr)
+        fb_affine = fb_warp[:2, :]
+        fb_scale = self._affine_scale(fb_affine)
+        if not min_scale <= fb_scale <= max_scale:
+            return None
+        proc_h, proc_w = resized.shape[:2]
+        fb_valid = cv2.warpAffine(
+            full_valid, fb_affine, (proc_w, proc_h), flags=cv2.INTER_NEAREST
+        )
+        fb_frac = float(np.mean(fb_valid > 0))
+        if fb_frac < float(self.cfg["min_valid_fraction"]):
+            return None
+        fb_stab = cv2.warpAffine(
+            resized, fb_affine, (proc_w, proc_h), flags=cv2.INTER_LINEAR
+        )
+        self.fallback_streak += 1
+        return fb_stab, fb_valid, fb_frac, fb_warp
 
     def _unwarped_packet(
         self,
@@ -128,80 +176,97 @@ class CameraMotionPreprocessor:
         if self.ref_features is None:
             self.ref_features = self.prev_features = features
             self.prev_thumbnail = thumbnail
-            self.last_warp = identity[:2]
             return self._unwarped_packet(
                 resized, full_valid, "reference", 1.0, scale_fwd, scale_inv, identity
             )
 
+        min_scale = float(self.cfg.get("min_alignment_scale", 0.85))
+        max_scale = float(self.cfg.get("max_alignment_scale", 1.15))
+        min_inliers = self.cfg["min_inlier_ratio"]
         prev_affine, prev_inliers, _ = self._match_affine(*self.prev_features, *features)
         ref_affine, ref_inliers, _ = self._match_affine(*features, *self.ref_features)
-        min_inliers = self.cfg["min_inlier_ratio"]
-        prev_ok = prev_affine is not None and prev_inliers >= min_inliers
-        ref_ok = ref_affine is not None and ref_inliers >= min_inliers
+        prev_ok = (
+            prev_affine is not None and prev_inliers >= min_inliers
+            and min_scale <= self._affine_scale(prev_affine) <= max_scale
+        )
+        ref_matched = ref_affine is not None and ref_inliers >= min_inliers
+        ref_ok = ref_matched and min_scale <= self._affine_scale(ref_affine) <= max_scale
+        warp = self.prev_warp
         prev_to_curr = identity
         status = "aligned"
 
         if prev_ok:
             prev_to_curr = affine_2x3_to_3x3(prev_affine)
+            if np.linalg.norm(prev_affine[:, 2]) > self.cfg["max_frame_jump_px"]:
+                status = "keyframe_reset"
         elif ref_ok:
-            prev_to_curr = (
-                invert_3x3(affine_2x3_to_3x3(ref_affine))
-                @ affine_2x3_to_3x3(self.last_warp)
-            )
+            prev_to_curr = invert_3x3(affine_2x3_to_3x3(ref_affine)) @ self.prev_warp
         elif self._scene_changed(self.prev_thumbnail, thumbnail):
             status = "cut_reset"
         elif len(self.prev_features[0]) < self.cfg["min_matches"] <= len(keypoints):
-            # An initially featureless reference cannot provide a motion estimate.
+            # The initial reference was featureless, so there is no usable motion link.
             status = "keyframe_reset"
         else:
-            # Hold the last known canvas and retry against the last reliable frame.
             status = "alignment_uncertain"
 
-        if prev_ok and (
-            not ref_ok
-            or np.linalg.norm(prev_affine[:, 2]) > self.cfg["max_frame_jump_px"]
-        ):
-            status = "keyframe_reset"
-
-        if status == "alignment_uncertain":
-            warp = self.last_warp
-        elif status == "aligned":
-            warp = ref_affine
-        else:
-            warp = identity[:2]
-
-        valid_mask = cv2.warpAffine(
-            full_valid, warp, (proc_w, proc_h), flags=cv2.INTER_NEAREST
-        )
-        valid_fraction = float(np.mean(valid_mask > 0))
-        if status == "aligned" and valid_fraction < self.cfg["min_valid_fraction"]:
-            status = "keyframe_reset"
+        fallback = None
+        if status == "aligned":
+            if ref_matched:
+                warp = affine_2x3_to_3x3(ref_affine)
+                valid_mask = cv2.warpAffine(
+                    full_valid, warp[:2], (proc_w, proc_h), flags=cv2.INTER_NEAREST
+                )
+                valid_fraction = float(np.mean(valid_mask > 0))
+                if valid_fraction < self.cfg["min_valid_fraction"]:
+                    status = "keyframe_reset"
+                elif ref_ok and self._max_corner_drift(
+                    warp, prev_to_curr, self.prev_warp, proc_w, proc_h
+                ) <= self.cfg.get("max_warp_drift_px", 45.0):
+                    self.fallback_streak = 0
+                else:
+                    ref_ok = False
+            if status == "aligned" and not ref_ok:
+                fallback = self._try_fallback_warp(
+                    resized, full_valid, prev_to_curr, min_scale, max_scale
+                )
+                if fallback is None:
+                    status = "keyframe_reset"
 
         if status in ("cut_reset", "keyframe_reset"):
             self.ref_features = self.prev_features = features
             self.prev_thumbnail = thumbnail
-            self.last_warp = identity[:2]
+            self.prev_warp = identity
+            self.fallback_streak = 0
             return self._unwarped_packet(
                 resized, full_valid, status, max(prev_inliers, ref_inliers),
                 scale_fwd, scale_inv, prev_to_curr,
             )
 
+        if fallback is not None:
+            stabilized, valid_mask, valid_fraction, warp = fallback
+        else:
+            if status == "alignment_uncertain":
+                # Preserve the last reliable canvas and retry from its feature set.
+                valid_mask = cv2.warpAffine(
+                    full_valid, warp[:2], (proc_w, proc_h), flags=cv2.INTER_NEAREST
+                )
+                valid_fraction = float(np.mean(valid_mask > 0))
+            stabilized = cv2.warpAffine(
+                resized, warp[:2], (proc_w, proc_h), flags=cv2.INTER_LINEAR
+            )
+
         if status == "aligned":
             self.prev_features = features
             self.prev_thumbnail = thumbnail
-            self.last_warp = warp
+            self.prev_warp = warp
 
-        raw_to_proc = affine_2x3_to_3x3(warp) @ scale_fwd
+        raw_to_proc = warp @ scale_fwd
         return {
-            "stabilized": cv2.warpAffine(
-                resized, warp, (proc_w, proc_h), flags=cv2.INTER_LINEAR
-            ),
+            "stabilized": stabilized,
             "resized": resized,
             "valid_mask": valid_mask,
             "alignment_status": status,
-            "inlier_ratio": (
-                ref_inliers if status == "aligned" else max(prev_inliers, ref_inliers)
-            ),
+            "inlier_ratio": ref_inliers if status == "aligned" else max(prev_inliers, ref_inliers),
             "valid_fraction": valid_fraction,
             "raw_to_proc": raw_to_proc,
             "proc_to_raw": invert_3x3(raw_to_proc),

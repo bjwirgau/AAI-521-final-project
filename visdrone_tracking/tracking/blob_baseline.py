@@ -5,13 +5,24 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import tempfile
 
 import cv2
 import numpy as np
 
+from ..config import PACKAGE_PROJECT_ROOT
 from ..geometry import box_iou, prediction_coverage, transform_box
 from ..ingestion.sources import VisDroneDataset, read_checked
 from .evaluation import detection_counts, metric_summary
+
+
+def _manifest_path(value):
+    """Resolve a source path recorded by the portable manifest writer."""
+    first, _, rest = value.partition("/")
+    if first == "<temp>":
+        return Path(tempfile.gettempdir()) / rest
+    path = Path(value).expanduser()
+    return PACKAGE_PROJECT_ROOT / path
 
 
 @dataclass
@@ -37,10 +48,11 @@ class SavedRun:
 
         sequence = manifest["clip_name"]
         if dataset_root is None:
-            images = Path(manifest["source_desc"])
-            annotation_file = manifest.get("source_annotation_file")
-            if not annotation_file:
+            images = _manifest_path(manifest["source_desc"])
+            annotation = manifest.get("source_annotation_file")
+            if not annotation:
                 raise ValueError(f"Run has no VisDrone ground truth: {directory}")
+            annotation_file = _manifest_path(annotation)
         else:
             root = Path(dataset_root)
             images = root / "sequences" / sequence
