@@ -91,7 +91,12 @@ class PipelineTests(unittest.TestCase):
                 cv2.imwrite(str(Path(cfg["source"]) / f"{i:06d}.jpg"), image)
             identifier = Mock(model_path=None, stats={"max_person_score": 0.8})
             identifier.detect.return_value = [detection()]
-            out = TrackingPipeline(cfg, identifier=identifier).run()["output_dir"]
+            result = TrackingPipeline(cfg, identifier=identifier).run()
+            out = result["output_dir"]
+            counts = result["summary"]["crowd_counts"]
+            self.assertEqual(counts["unique_confirmed_track_ids"], 1)
+            self.assertIsNone(counts["unique_gt_pedestrian_ids"])
+            self.assertIsNone(counts["per_frame_detection_count_mae"])
             rows = read_csv(out / "tracks.csv")
             self.assertEqual([r["alignment_status"] for r in rows],
                              ["reference", "aligned", "alignment_uncertain", "aligned"])
@@ -123,6 +128,14 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(summary["diagnostic_detection_all"]["fn"], 1)
             self.assertEqual(summary["diagnostic_id_matched_observations"], 2)
             self.assertEqual(summary["diagnostic_id_switches"], 0)
+            counts = summary["crowd_counts"]
+            self.assertEqual(counts["unique_confirmed_track_ids"], 1)
+            self.assertEqual(counts["unique_gt_pedestrian_ids"], 1)
+            self.assertEqual(counts["unique_count_signed_error"], 0)
+            self.assertEqual(counts["unique_count_absolute_error"], 0)
+            self.assertEqual(counts["frames_with_ground_truth"], 3)
+            self.assertAlmostEqual(counts["per_frame_detection_count_mae"], 1 / 3)
+            self.assertAlmostEqual(counts["per_frame_detection_count_rmse"], (1 / 3) ** 0.5)
             rows = read_csv(out / "tracks.csv")
             self.assertEqual([r["state"] for r in rows], ["observed", "predicted", "observed"])
             self.assertEqual({r["track_id"] for r in rows}, {"1"})
@@ -137,9 +150,10 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(frame_rows[0]["detector_stats"]["after_valid_mask"], 1)
             self.assertNotIn("descriptor", frame_rows[0]["detections"][0])
             chart = render_person_detections(out, show=False, save=False)
-            count_line, = chart.axes[0].lines
+            count_line, truth_line = chart.axes[0].lines
             self.assertEqual(list(count_line.get_xdata()), [1, 2, 3])
             self.assertEqual(list(count_line.get_ydata()), [1, 0, 1])
+            self.assertEqual(list(truth_line.get_ydata()), [1, 1, 1])
             for name in ("annotated.mp4", "ingestion_diagnostics.png", "blob_diagnostics.png",
                          "summary.json", "run_config.json", "person_detections_per_frame.png"):
                 self.assertGreater((out / name).stat().st_size, 0)
