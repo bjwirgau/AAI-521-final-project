@@ -7,6 +7,8 @@
 
 \usepackage[american]{babel}
 \usepackage{csquotes}
+\usepackage[style=apa,sortcites=true,sorting=nyt,backend=biber]{biblatex}
+\addbibresource{references.bib}
 \usepackage{newtxtext,newtxmath}
 \usepackage{graphicx}
 \graphicspath{{figures/}}
@@ -33,5 +35,7 @@
 \input{appendices/appendix_c_detection}
 \input{appendices/appendix_d_tracking}
 \input{appendices/appendix_e_notebook}
+
+\printbibliography
 
 \end{document}

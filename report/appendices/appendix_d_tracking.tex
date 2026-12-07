@@ -1,13 +1,136 @@
-% ======================================================================
-% Appendix D: Tracking Ablations, Occlusion, Crowd Counting & Errors
-% ======================================================================
+% Evidence: tracking notebook, Sections 4 and 6.1--6.5.2.
+% Count series: frames.jsonl under each run listed in batch_eval/batch_summary.json.
+% Classical detector: outputs/blob_baseline/item3_validation_test/comparison.json.
 
 \section{Tracking Ablations, Occlusion Storyboards, Crowd Counting, and Error Gallery}
 \label{app:tracking}
 
-\begin{itemize}
-    \item \textbf{Oracle GT vs.\ End-to-End Occlusion Recovery:} Storyboard panels and detector-dropout coasting tables stratified by gap duration (short, medium, long).
-    \item \textbf{Tracking Ablation Tables:} Stabilization ON/OFF, Motion-only vs.\ Motion + HSV EMA, and concealment timeout sweep ($0.5\text{ s} / 1.0\text{ s} / 2.0\text{ s}$).
-    \item \textbf{Crowd-Counting Evaluation Artifacts (\S6.5.2):} Per-frame MAE/RMSE summary tables, predicted vs.\ ground-truth count time-series overlays, and complementary classical/blob comparisons.
-    \item \textbf{Programmatic Error-Analysis Gallery:} Representative missed small pedestrian (FN), Category-2 overlap (scored as Category-1 FP), and unmatched background FP crops.
-\end{itemize}
+\subsection{Oracle and End-to-End Occlusion Recovery}
+
+The two heavy-occlusion checks used the same 464-frame VisDrone2019-MOT-val development clip (\texttt{uav0000086\_00000\_v}) \parencite{zhu2021detection,mccarthy2026aerial}. The oracle supplied ground-truth boxes as observations outside the concealment gaps and recovered the original tracker identity in all three evaluable events. Figure~\ref{fig:tracking_occlusion} shows the longest recovered event. With YOLOv8s detections, one labeled event was evaluable and the tracker assigned a different ID after the gap.
+
+\begin{figure}[htbp]
+  \caption{Oracle Tracking Before, During, and After Heavy Occlusion}
+  \label{fig:tracking_occlusion}
+  \centering
+  \includegraphics[width=\linewidth]{tracking_occlusion_storyboard.png}
+  \figurenote{Pedestrian 29 was assigned track 25. The panels show the observation at frame 192, the coasting prediction at frame 214, and the recovered observation at frame 236 after a 43-frame gap. Source: tracking notebook, Section~6.1.}
+\end{figure}
+
+The detector-dropout analysis used observed track boxes before and after runs of at least three predicted frames. A gap was evaluable when both observations matched an annotated pedestrian. Retention means the two observations matched the same ground-truth ID. Table~\ref{tab:tracking_dropout} reports the gap counts by duration. Only two gaps fell in the longest bucket.
+
+\begin{table}[htbp]
+  \caption{End-to-End Identity Retention After Detector Dropouts}
+  \label{tab:tracking_dropout}
+  \centering
+  \begin{tabular}{lrrrr}
+    \toprule
+    Gap duration & Evaluable & Same ID & Different ID & Retention \\
+    \midrule
+    Short (3--14 frames) & 115 & 78 & 37 & 67.8\% \\
+    Medium (15--30 frames) & 16 & 9 & 7 & 56.2\% \\
+    Long ($>30$ frames) & 2 & 2 & 0 & 100.0\% \\
+    Overall & 133 & 89 & 44 & 66.9\% \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Tracking Ablations}
+
+The experiments replayed saved raw YOLOv8s detections through the Kalman tracker on the development clip \parencite{jocher2023ultralytics,bewley2016simple}. The stabilization arm used ORB, RANSAC, and the warp-consistency guard \parencite{rublee2011orb}. The appearance and timeout comparisons used the stabilized stream. Table~\ref{tab:tracking_ablations} reports the project's CLEAR MOT and global identity diagnostics (\texttt{official\_metrics: false}) \parencite{bernardin2008evaluating,ristani2016performance}.
+
+\begin{table}[htbp]
+  \caption{Stabilization, Appearance, and Coasting Ablations}
+  \label{tab:tracking_ablations}
+  \centering
+  \begin{tabular}{@{}lrrrrrrr@{}}
+    \toprule
+    Variant & IDs & Obs. & Pred. & MOTA & IDF1 & IDSW & Frag \\
+    \midrule
+    \multicolumn{8}{@{}l}{Stabilization} \\
+    On & 99 & 19,457 & 6,008 & 0.075 & 0.425 & 393 & 526 \\
+    Off & 98 & 19,988 & 5,951 & 0.089 & 0.485 & 202 & 520 \\
+    \addlinespace
+    \multicolumn{8}{@{}l}{Appearance} \\
+    Motion only & 90 & 19,470 & 5,635 & 0.069 & 0.381 & 468 & 529 \\
+    Motion + HSV EMA & 99 & 19,457 & 6,008 & 0.075 & 0.425 & 393 & 526 \\
+    \addlinespace
+    \multicolumn{8}{@{}l}{Coasting timeout} \\
+    0.5~s & 127 & 19,304 & 3,368 & 0.081 & 0.423 & 403 & 520 \\
+    1.0~s & 105 & 19,398 & 4,961 & 0.077 & 0.427 & 399 & 522 \\
+    2.0~s & 94 & 19,482 & 6,813 & 0.074 & 0.442 & 387 & 528 \\
+    \bottomrule
+  \end{tabular}
+  \tablenote{IDs are distinct confirmed track IDs. Obs. and Pred. count observed and predicted rows. The stabilized run had two alignment resets. The unstabilized run had zero. Source: tracking notebook, Section~6.2.}
+\end{table}
+
+\subsection{Crowd Counts and Classical Detector Comparison}
+
+Table~\ref{tab:tracking_count_errors} uses all 2,846 frames from the seven baseline runs. Each frame's predicted count is the number of accepted detections in \texttt{frames.jsonl}. Signed bias is the mean of predicted minus annotated Category~1 counts. Pearson's $r$ compares the two count series at the same frame. Figure~\ref{fig:tracking_count_series} shows the densest clip by mean annotated count and a sparse clip in which the predicted count followed changes in the annotation count while consistently overestimating crowd size.
+
+\begin{table}[htbp]
+  \caption{Per-Frame Pedestrian Count Accuracy by Sequence}
+  \label{tab:tracking_count_errors}
+  \centering
+  \begin{tabular}{@{}llrrrrrr@{}}
+    \toprule
+    Clip & Split & Frames & Mean GT & MAE & RMSE & Bias & $r$ \\
+    \midrule
+    086 & Dev. & 464 & 32.11 & 10.98 & 11.99 & $+10.67$ & 0.52 \\
+    117 & Held-out & 349 & 23.39 & 35.62 & 39.79 & $+35.18$ & 0.33 \\
+    137 & Held-out & 233 & 16.27 & 46.92 & 47.51 & $+46.92$ & 0.75 \\
+    182 & Dev. & 363 & 2.33 & 11.74 & 13.87 & $+11.74$ & 0.85 \\
+    268 & Held-out & 978 & 0.91 & 0.83 & 1.15 & $-0.09$ & 0.22 \\
+    305 & Held-out & 184 & 2.93 & 1.28 & 1.68 & $-0.10$ & 0.24 \\
+    339 & Dev. & 275 & 11.90 & 9.03 & 10.01 & $+9.00$ & $-0.16$ \\
+    \bottomrule
+  \end{tabular}
+  \tablenote{Clip numbers abbreviate the first numeric component of the VisDrone sequence name. Mean GT, MAE, RMSE, and bias are in people per frame.}
+\end{table}
+
+\begin{figure}[htbp]
+  \caption{Predicted and Annotated Pedestrian Counts in Denser and Sparse Clips}
+  \label{fig:tracking_count_series}
+  \centering
+  \includegraphics[width=\linewidth]{tracking_count_series.png}
+  \figurenote{The upper panel shows clip 086. The lower panel shows clip 182. Each panel has its own vertical scale.}
+\end{figure}
+
+For the separate clip-level count on clip 086, the notebook counted 99 distinct confirmed, observed track IDs in \texttt{tracks.csv} against 59 distinct annotated pedestrians. The signed and absolute errors were both 40 people (signed error $+40$). In the held-out retrospective confidence comparison, raising the cutoff from 0.20 to 0.40 reduced per-frame MAE from 14.00 to 7.56 and reduced recall from 51.92\% to 43.58\%. Those saved detections were filtered without rerunning track association, so the threshold comparison yielded per-frame results only.
+
+The classical detector trained a HOG/linear SVM on MOG2 motion proposals \parencite{zivkovic2004improved}. Validation selected \(C=0.10\) before evaluation on all 146 frames of the separate MOT-test-dev clip \texttt{uav0000297\_00000\_v}. Table~\ref{tab:tracking_blob_comparison} compares the frozen classifier with the tiled YOLOv8s baseline. Figure~\ref{fig:tracking_blob_recall} includes raw MOG2 proposal recall to show how many pedestrians the proposals covered before classification.
+
+\begin{table}[htbp]
+  \caption{Classical Blob Classifier and YOLOv8s on MOT-test-dev}
+  \label{tab:tracking_blob_comparison}
+  \centering
+  \begin{tabular}{lrrrrr}
+    \toprule
+    Method & TP & FP & FN & Precision & Recall \\
+    \midrule
+    MOG2 + HOG/SVM & 168 & 568 & 3,050 & 22.83\% & 5.22\% \\
+    Tiled YOLOv8s & 1,751 & 2,614 & 1,467 & 40.11\% & 54.41\% \\
+    \bottomrule
+  \end{tabular}
+  \tablenote{Both detectors were scored on the same frames with one-to-one matches at $\mathrm{IoU}\geq 0.50$.}
+\end{table}
+
+\begin{figure}[htbp]
+  \caption{Pedestrian Recall Before and After Blob Classification}
+  \label{fig:tracking_blob_recall}
+  \centering
+  \includegraphics[width=\linewidth]{tracking_blob_recall.png}
+  \figurenote{Unfiltered MOG2 proposals covered 7.09\% of annotated pedestrians at the evaluation threshold. The classifier could only recover pedestrians covered by the proposals it received.}
+\end{figure}
+
+\subsection{Programmatic Error Gallery}
+
+Figure~\ref{fig:tracking_error_gallery} shows three crops selected programmatically from the saved detections. The first is a small, visible Category~1 pedestrian with no matching detection. The second is an unmatched person prediction overlapping a Category~2 annotation at $\mathrm{IoU}\geq 0.50$, which counts as a false positive in the Category~1 evaluation. The third is a high-confidence unmatched prediction with less than 0.10 IoU against every annotated Category~1 and Category~2 box. The right-hand crop contains a visible person, illustrating that the background false-positive category is defined by annotation overlap. The gallery applies the evaluation's ignore-region rule before selecting false positives.
+
+\begin{figure}[htbp]
+  \caption{Representative Pedestrian Detection Errors}
+  \label{fig:tracking_error_gallery}
+  \centering
+  \includegraphics[width=\linewidth]{tracking_error_gallery.png}
+  \figurenote{The left box marks an annotation. The center and right boxes mark predictions. Source: tracking notebook, Section~6.4.}
+\end{figure}
