@@ -1,28 +1,80 @@
 % ======================================================================
-% Opening Section (Target: ~1.0 page)
-% Note: Per APA 7 guidelines, do NOT add an "Introduction" Level 1
-% heading—the repeated paper title on Page 2 serves as the opening header.
+% Opening Section (APA 7: the paper title serves as the opening heading)
 % ======================================================================
 
-% --- Repository availability note (APA 7 style) -----------------------
-All source code (\texttt{visdrone\_tracking/}), unit tests, training and
-evaluation scripts, and the reproducible analysis notebook
-(\texttt{notebooks/VisDrone\_People\_Tracking.ipynb}) for this project are
-publicly hosted on GitHub at
-\url{https://github.com/bjwirgau/AAI-521-final-project}
-\parencite{mccarthy2026aerial}; repository layout and reproduction commands
-are documented in Appendix~\ref{app:notebook}.
-
-% --- Outline only (replace bullets with APA 7 prose) ------------------
 \subsection{Problem Statement}
-\begin{itemize}
-    \item Operational context: aerial UAV crowd monitoring, safety response, and pedestrian flow analysis.
-    \item Core aerial computer vision challenges: small pedestrian scale ($<20 \times 30$ px), camera pan/parallax, dense occlusions, and VisDrone taxonomy ambiguity.
-\end{itemize}
+
+Footage from unmanned aerial vehicles (UAVs) can support crowd monitoring,
+pedestrian-flow analysis, and safety assessment. Small targets, camera motion,
+parallax, and occlusion make it difficult to locate pedestrians and maintain
+consistent tracks across frames \parencite{zhu2021detection}. In the audited
+VisDrone sequences, pedestrians often occupied boxes smaller than
+$20 \times 30$ pixels. Resizing a full frame to a 640-pixel model input can
+shrink a pedestrian's shorter side to a few pixels \parencite{mccarthy2026aerial}.
+
+VisDrone distinguishes Category~1 (\textit{pedestrian}) from Category~2
+(\textit{people}), while the pretrained detector's broader \texttt{person}
+class can respond to both. The study evaluates Category~1 and records
+Category~2 overlaps among false positives to show where the detector's labels
+and the evaluation target differ. The tracker uses temporary identifiers to
+link observations within a clip \parencite{mccarthy2026aerial}.
 
 \subsection{Objectives and Pipeline Overview}
-\begin{itemize}
-    \item End-to-end objectives: camera stabilization, native-resolution detection, occlusion-resilient tracking, and crowd-counting evaluation.
-    \item High-level pipeline flow (reference planned pipeline architecture diagram and Appendix~\ref{app:architecture} for module layout and configuration).
-    \item Summary of principal technical findings and contributions.
-\end{itemize}
+
+This study developed a reproducible pipeline to detect, track, and count
+pedestrians in high-resolution UAV footage (see Figure~\ref{fig:pipeline_overview}).
+ORB features and RANSAC estimate camera motion, and an adaptive Gaussian
+mixture model (MOG2) extracts foreground motion from stabilized frames
+\parencite{rublee2011orb,zivkovic2004improved}. YOLOv8s processes overlapping
+$640 \times 640$ native-resolution crops and a full-frame pass to preserve
+detail for small pedestrians \parencite{jocher2023ultralytics}. The pipeline
+projects detections onto the stabilized canvas for association. A Kalman
+filter predicts positions through short detection gaps, and staged Hungarian
+assignment uses position and hue--saturation appearance to link observations
+to tracks \parencite{bewley2016simple,mccarthy2026aerial}.
+
+\begin{figure}[H]
+    \caption{Aerial Pedestrian Tracking and Counting Pipeline}
+    \label{fig:pipeline_overview}
+    \centering
+    \begin{tikzpicture}[
+        process/.style={draw, rectangle, align=center, text width=2.65cm,
+            minimum height=1.25cm, inner sep=3pt,
+            font=\small\linespread{1}\selectfont},
+        flow/.style={->, line width=0.6pt}
+    ]
+        \node[process] (input) at (0,0)
+            {Raw UAV\\frames};
+        \node[process] (motion) at (3.7,0.8)
+            {Stabilization\\and foreground};
+        \node[process] (detection) at (3.7,-0.8)
+            {Tiled YOLOv8s\\detection};
+        \node[process] (tracking) at (7.4,0)
+            {Kalman and\\appearance tracking};
+        \node[process] (output) at (11.1,0)
+            {Tracks, counts,\\and evaluation};
+
+        \draw[flow] (input.east) -- (motion.west);
+        \draw[flow] (input.east) -- (detection.west);
+        \draw[flow] (motion.east) -- (tracking.west);
+        \draw[flow] (detection.east) -- (tracking.west);
+        \draw[flow] (tracking.east) -- (output.west);
+    \end{tikzpicture}
+    \figurenote{Per-frame counts use detections. Clip-level counts use
+        confirmed track IDs.}
+\end{figure}
+
+We split seven VisDrone2019-MOT validation sequences (2,846 frames) by clip
+into development and held-out groups. We scored detections in raw image
+coordinates using one-to-one matching at an intersection-over-union threshold
+of 0.50, with an exclusion rule for ignore regions. We used project
+implementations of CLEAR MOT and identity metrics to measure tracking
+performance \parencite{bernardin2008evaluating,ristani2016performance}.
+
+Foreground proposals reached 7.09\% recall on a separate 146-frame test clip,
+supporting the use of motion cues to annotate detections. On a 464-frame
+development clip, the tracker counted 99 distinct confirmed IDs and the
+annotations recorded 59 pedestrians. False detections and fragmented tracks
+can inflate clip-level counts \parencite{mccarthy2026aerial}.
+Appendix~\ref{app:architecture} summarizes the implementation, and
+Appendix~\ref{app:notebook} points to the source code and reproduction notebook.
