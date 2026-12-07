@@ -184,11 +184,7 @@ class TrackingPipeline:
                 # Update the total number of person detections processed so far.
                 total_detections += len(detections)
 
-                # If there are no detections, skip the tracking update to avoid unnecessary computation.
-                if not detections:
-                    continue
-
-                # Update the tracker with the current detections, unless the frame is uncertain.
+                # Advance tracks and export every source frame, including detection gaps.
                 tracks = tracker.update([] if uncertain else detections)
                 observed = exporter.write_frame(packet, tracks, len(detections))
                 evaluator.observe(frame_number, detections, observed)
