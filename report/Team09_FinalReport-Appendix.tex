@@ -1,0 +1,37 @@
+% !TeX program = pdflatex
+% !BIB program = biber
+% Optional standalone Appendix build (Team09_FinalReport-Appendix.pdf).
+% Use only if embedding full notebooks or high-resolution artifacts makes the
+% combined Team09_FinalReport.pdf too large for single-file submission.
+\documentclass[stu,12pt,floatsintext]{apa7}
+
+\usepackage[american]{babel}
+\usepackage{csquotes}
+\usepackage{newtxtext,newtxmath}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{xurl}
+\hypersetup{hidelinks,breaklinks=true}
+\usepackage{pdfpages}
+
+\title{Aerial People Counting and Multi-Object Tracking in UAV Footage: Supporting Appendices}
+\shorttitle{AERIAL PEOPLE COUNTING AND TRACKING — APPENDICES}
+\authorsnames{James McCarthy, Pravin Suranthiran, Brandon Wirgau}
+\authorsaffiliations{{Shiley-Marcos School of Engineering, University of San Diego}}
+\course{AAI-521: Computer Vision (Group 9)}
+\professor{Roozbeh Sadeghian, Ph.D.}
+\duedate{December 7, 2026}
+
+\begin{document}
+\maketitle
+
+\appendix
+\input{appendices/appendix_a_architecture}
+\input{appendices/appendix_b_eda_blobs}
+\input{appendices/appendix_c_detection}
+\input{appendices/appendix_d_tracking}
+\input{appendices/appendix_e_notebook}
+
+\end{document}

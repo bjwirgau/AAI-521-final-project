@@ -1,0 +1,62 @@
+% !TeX program = pdflatex
+% !BIB program = biber
+\documentclass[stu,12pt,floatsintext]{apa7}
+
+\usepackage[american]{babel}
+\usepackage{csquotes}
+\usepackage{newtxtext,newtxmath}
+\usepackage[style=apa,sortcites=true,sorting=nyt,backend=biber]{biblatex}
+\addbibresource{references.bib}
+
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{xurl}
+\hypersetup{hidelinks,breaklinks=true}
+\usepackage{pdfpages}
+
+% ----------------------------------------------------------------------
+% Cover Page Metadata (APA 7 Student Paper — Page 1)
+% ----------------------------------------------------------------------
+\title{Aerial People Counting and Multi-Object Tracking in UAV Footage}
+\shorttitle{AERIAL PEOPLE COUNTING AND TRACKING}
+\authorsnames{James McCarthy, Pravin Suranthiran, Brandon Wirgau}
+\authorsaffiliations{{Shiley-Marcos School of Engineering, University of San Diego}}
+\course{AAI-521: Computer Vision (Group 9)}
+\professor{Roozbeh Sadeghian, Ph.D.}
+\duedate{December 7, 2026}
+
+% Abstract intentionally omitted per project deliverable specification.
+
+\begin{document}
+\maketitle
+
+% ----------------------------------------------------------------------
+% Written Paper (Target: 7--10 pages, double-spaced, 12 pt font)
+% ----------------------------------------------------------------------
+\input{sections/01_introduction}
+\input{sections/02_dataset_preprocessing}
+\input{sections/03_detection_finetuning}
+\input{sections/04_tracking_crowd_counting}
+\input{sections/05_discussion_conclusion}
+
+% ----------------------------------------------------------------------
+% References (Target: 1 page, APA 7)
+% ----------------------------------------------------------------------
+% Remove \nocite{*} once in-text citations are added across all sections.
+\nocite{*}
+\newpage
+\printbibliography
+
+% ----------------------------------------------------------------------
+% Appendices (No page limit; placed after References per APA 7)
+% ----------------------------------------------------------------------
+\appendix
+\input{appendices/appendix_a_architecture}
+\input{appendices/appendix_b_eda_blobs}
+\input{appendices/appendix_c_detection}
+\input{appendices/appendix_d_tracking}
+\input{appendices/appendix_e_notebook}
+
+\end{document}

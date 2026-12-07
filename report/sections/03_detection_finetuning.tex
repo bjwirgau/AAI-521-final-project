@@ -1,0 +1,45 @@
+% ======================================================================
+% Section: Pedestrian Detection and Domain Adaptation (Target: ~2.25 pp.)
+% Outline only — replace bullets with APA 7 double-spaced prose.
+% ======================================================================
+
+\section{Pedestrian Detection and Domain Adaptation}
+
+\subsection{Native-Resolution Tiled YOLOv8s Architecture}
+\begin{itemize}
+    \item Limitations of classical foreground blobs and untiled full-frame inference on high-resolution (up to 4K) UAV frames.
+    \item Overlapping $640 \times 640$ native-resolution tiling (25\% overlap) plus full-frame pass and global NMS.
+    \item Zero-shot MS COCO \texttt{person} baseline (\texttt{conf=0.20}) and $16 \times 16$ L1-normalized HSV appearance descriptor extraction.
+\end{itemize}
+
+\subsection{VisDrone2019-DET Fine-Tuning and Development Calibration}
+\begin{itemize}
+    \item Taxonomy challenge: COCO \texttt{person} conflating VisDrone Category~1 (\textit{pedestrian}) and Category~2 (\textit{people}).
+    \item Three-tier leakage-free protocol: 10-class supervised fine-tuning on \texttt{VisDrone2019-DET} (6,471 train / 548 val images, 20 epochs, \texttt{imgsz=640}, \texttt{AdamW}, cosine schedule).
+    \item Validation performance (10-class $\text{mAP@50} = 37.0\%$, \textit{pedestrian} $\text{AP@50} = 38.9\%$) and strict Development-only confidence calibration (frozen $\texttt{conf} = 0.45$).
+    \item Supporting training curves and Dev precision--recall calibration plot referenced in Appendix~\ref{app:detection}.
+\end{itemize}
+
+\subsection{Comparative Detection Findings}
+\begin{itemize}
+    \item Head-to-head comparison: Classical MOG2 versus Zero-Shot COCO YOLOv8s versus VisDrone-Fine-Tuned YOLOv8s.
+    \item Precision gains, Category-2 false-positive reduction ($-85\%$ on Held-Out), nadir generalization ($6.2\times$ recall on \texttt{uav0000305}), and recall/4K-altitude trade-offs.
+    \item Planned inline APA~7 table (template commented below); per-sequence breakdown in Appendix~\ref{app:detection}.
+\end{itemize}
+
+% --- Example APA 7 Table Skeleton (uncomment and populate when ready) ---
+% \begin{table}[htbp]
+%     \caption{Detection and Tracking Comparison Across VisDrone2019-MOT-val Splits}
+%     \label{tab:model_comparison}
+%     \begin{tabular}{llrrrrr}
+%         \toprule
+%         Split & Model & Prec. & Rec. & F1 & MOTA & IDF1 \\
+%         \midrule
+%         Dev & Zero-Shot COCO YOLOv8s & 44.5\% & 72.7\% & 55.2\% & $-0.152$ & 0.436 \\
+%         Dev & Fine-Tuned YOLOv8s & 63.4\% & 63.7\% & 63.5\% & 0.249 & 0.478 \\
+%         Held-Out & Zero-Shot COCO YOLOv8s & 27.5\% & 52.6\% & 36.1\% & $-0.808$ & 0.230 \\
+%         Held-Out & Fine-Tuned YOLOv8s & 41.6\% & 41.7\% & 41.7\% & $-0.134$ & 0.296 \\
+%         \bottomrule
+%     \end{tabular}
+%     \tablenote{All metrics evaluated at full sequence length (2,846 frames) under project diagnostic rules (\texttt{official\_metrics: false}). See Appendix~\ref{app:detection} for per-sequence results.}
+% \end{table}

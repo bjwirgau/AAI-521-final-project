@@ -1,0 +1,36 @@
+% ======================================================================
+% Section: Dataset, EDA, and Preprocessing (Target: ~2.0 pages)
+% Outline only — replace bullets with APA 7 double-spaced prose.
+% ======================================================================
+
+\section{Dataset, Exploratory Data Analysis, and Preprocessing}
+
+\subsection{VisDrone2019-MOT Audit and Split Hygiene}
+\begin{itemize}
+    \item Dataset scope: seven \texttt{VisDrone2019-MOT-val} sequences (2,846 frames; 32,404 Category~1 \textit{pedestrian} boxes; 17,908 Category~2 \textit{people} boxes; 227 trajectories).
+    \item Data validation: contiguous 1-based frames, 10-column schema checks, and ignore-region handling.
+    \item Clip-level Development (\texttt{086}, \texttt{182}, \texttt{339}) versus Held-Out (\texttt{117}, \texttt{137}, \texttt{268}, \texttt{305}) partitioning to prevent temporal leakage; disjoint \texttt{VisDrone2019-DET} training split.
+    \item Key EDA insights from Figure~\ref{fig:visdrone_eda}: scale collapse under untiled 640~px resizing, Category~1 versus Category~2 imbalance, occlusion distribution, and late-entering targets (\texttt{uav0000268} at Frame~301).
+    \item Planned inline table: compact sequence audit summary (full audit and diagnostics in Appendix~\ref{app:eda_blobs}).
+\end{itemize}
+
+\begin{figure}[htbp]
+    \caption{Exploratory Data Analysis of the VisDrone2019-MOT-val Sequences}
+    \label{fig:visdrone_eda}
+    {\centering\includegraphics[width=\textwidth]{visdrone_eda.png}\par}
+    \figurenote{Native versus untiled 640~px pedestrian shorter-side distributions (top left), per-sequence annotation composition across Development (D) and Held-Out (H) clips (top right), pedestrian occlusion and truncation breakdown (bottom left), and per-frame pedestrian density distributions (bottom right). Adapted from the project analysis notebook \parencite{mccarthy2026aerial}.}
+\end{figure}
+
+\subsection{ORB/RANSAC Camera Motion Stabilization}
+\begin{itemize}
+    \item 4-DOF similarity motion estimation with ORB keypoints and RANSAC filtering.
+    \item Warp-consistency guard (\texttt{max\_warp\_drift\_px}, scale bounds, bounded fallback, and keyframe resets).
+    \item Binary validity masks and inverse raw-coordinate projection accuracy verification ($1.14 \times 10^{-13}$~px).
+\end{itemize}
+
+\subsection{Classical MOG2 Foreground Segmentation and Motion Support}
+\begin{itemize}
+    \item MOG2 background modeling, shadow rejection (class~127), elliptical morphology, and component filtering.
+    \item Stabilization, morphology kernel, watershed splitting, and motion-support confidence-gating takeaways (full 18-row sweep and diagnostics in Appendix~\ref{app:eda_blobs}).
+    \item Rationale for keeping foreground motion support descriptive rather than hard-gating stationary pedestrians.
+\end{itemize}

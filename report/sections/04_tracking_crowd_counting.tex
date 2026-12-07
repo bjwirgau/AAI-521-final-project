@@ -1,0 +1,34 @@
+% ======================================================================
+% Section: Multi-Object Tracking, Ablations & Crowd Counting (~2.25 pp.)
+% Outline only — replace bullets with APA 7 double-spaced prose.
+% ======================================================================
+
+\section{Multi-Object Tracking, Ablations, and Crowd Counting}
+
+\subsection{Staged Kalman and HSV-EMA Appearance Tracking}
+\begin{itemize}
+    \item Constant-velocity Kalman state ($[c_x, c_y, v_x, v_y]$ plus exponential moving average box dimensions).
+    \item Priority-staged local/global Hungarian association combining spatial distance, IoU, and L1-normalized $16 \times 16$ HSV histogram EMA ($\alpha = 0.20$, paused during sudden box shrinkages).
+    \item Keyframe coordinate remapping, tentative-to-confirmed lifecycle, and short-gap coasting (\texttt{max\_lost\_seconds = 1.5}).
+\end{itemize}
+
+\subsection{Evaluation Protocol and Diagnostic Metrics}
+\begin{itemize}
+    \item One-to-one $\text{IoU} \ge 0.50$ matching in original raw image coordinates with ignore-region exclusion ($\text{coverage} \ge 0.50$).
+    \item CLEAR MOT (\texttt{MOTA}, \texttt{IDSW}, \texttt{Frag}, \texttt{MT}/\texttt{PT}/\texttt{ML}), global Hungarian \texttt{IDF1}, Category-2 false-positive attribution, and explicit \texttt{official\_metrics: false} disclosure.
+\end{itemize}
+
+\subsection{Tracking Ablations and Occlusion Recovery}
+\begin{itemize}
+    \item Stabilization ON versus OFF with warp-consistency guarding.
+    \item Motion-only versus Motion + HSV EMA appearance (\texttt{IDSW} reduction and \texttt{IDF1}/\texttt{MOTA} lift).
+    \item Concealment timeout sweep ($0.5\text{ s} / 1.0\text{ s} / 2.0\text{ s}$) trade-offs.
+    \item Oracle ground-truth heavy-occlusion verification versus end-to-end detector-dropout coasting recovery (storyboards and full tables in Appendix~\ref{app:tracking}).
+\end{itemize}
+
+\subsection{Crowd-Counting Evaluation and Complementary Detector Comparisons}
+\begin{itemize}
+    \item Per-frame pedestrian count accuracy (MAE, RMSE, and count bias against Category~1 ground truth) derived from exported \texttt{frames.jsonl} and \texttt{tracks.csv} artifacts.
+    \item Unique-trajectory counting accuracy and temporal count-series alignment across dense and sparse scenes.
+    \item Complementary classical/blob detector comparisons (supporting figures and tables in Appendix~\ref{app:tracking}).
+\end{itemize}

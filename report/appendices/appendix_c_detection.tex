@@ -1,0 +1,13 @@
+% ======================================================================
+% Appendix C: Detection Fine-Tuning and Model Comparison Artifacts
+% ======================================================================
+
+\section{YOLOv8s Fine-Tuning Curves, Calibration, and Per-Sequence Comparisons}
+\label{app:detection}
+
+\begin{itemize}
+    \item \textbf{VisDrone2019-DET Fine-Tuning Curves:} 20-epoch training/validation loss, $\text{mAP@50}$, and $\text{mAP@50--95}$ plots (\texttt{outputs/training/yolov8s\_visdrone/}).
+    \item \textbf{Development Confidence Calibration Curve:} Precision--recall and F1 sweep across $\texttt{conf} \in [0.15, 0.60]$ selecting the frozen $\texttt{conf} = 0.45$ operating point.
+    \item \textbf{Model Characteristics Matrix:} Classical MOG2 vs.\ Zero-Shot COCO YOLOv8s vs.\ VisDrone-Fine-Tuned YOLOv8s.
+    \item \textbf{Full Per-Sequence Detection and Tracking Comparison Tables:} Sequence-by-sequence metrics across all seven Dev and Held-Out clips (2,846 frames).
+\end{itemize}

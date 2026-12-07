@@ -1,0 +1,13 @@
+% ======================================================================
+% Appendix A: System Architecture, Configuration, and Verification
+% ======================================================================
+
+\section{System Architecture, Configuration, and Test Suite Verification}
+\label{app:architecture}
+
+\begin{itemize}
+    \item \textbf{Pipeline Architecture Diagram:} End-to-end streaming flow across \texttt{ingestion/}, \texttt{detection/}, \texttt{tracking/}, and \texttt{experiments.py}.
+    \item \textbf{Module Responsibility Table:} Core classes (\texttt{VisDroneDataset}, \texttt{CameraMotionPreprocessor}, \texttt{BlobDetector}, \texttt{PersonIdentifier}, \texttt{MultiTracker}, \texttt{TrackingEvaluator}, \texttt{TrackingExporter}, \texttt{TrackingPipeline}).
+    \item \textbf{Shared Configuration Summary (\texttt{CFG}):} Key stabilization, tiling, MOG2, detector, and tracker hyperparameters from \texttt{visdrone\_tracking/config.py}.
+    \item \textbf{Unit and Integration Test Verification:} Summary of automated \texttt{unittest} test coverage (55 passing tests across synthetic frames, mock detections, MOT/IDF1 math, and training helpers).
+\end{itemize}

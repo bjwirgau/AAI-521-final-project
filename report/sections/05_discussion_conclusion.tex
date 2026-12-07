@@ -1,0 +1,25 @@
+% ======================================================================
+% Section: Discussion, Limitations, and Conclusion (Target: ~1.5 pp.)
+% Outline only — replace bullets with APA 7 double-spaced prose.
+% ======================================================================
+
+\section{Discussion, Limitations, and Conclusion}
+
+\subsection{Multi-Sequence Benchmark Synthesis and Error Analysis}
+\begin{itemize}
+    \item Full-length Dev versus Held-Out tracking synthesis (Overall \texttt{MOTA}: $-0.423 \to +0.091$; \texttt{IDF1}: $0.346 \to 0.404$; \texttt{IDSW}: $-36\%$ at $\approx 1.73$ FPS).
+    \item Programmatic failure-analysis themes: missed small/high-altitude pedestrians, residual Category-2 overlaps, and crossing-induced ID switches (gallery in Appendix~\ref{app:tracking}).
+\end{itemize}
+
+\subsection{Detection Trade-Offs and Technical Roadmap}
+\begin{itemize}
+    \item Precision--recall operating-point trade-off ($\texttt{conf}=0.20$ vs.\ $0.45$) and 4K ultra-high-altitude scale ceiling (\texttt{uav0000268}).
+    \item Concrete improvements: higher-resolution ($1024\text{--}1280$~px) or tile-cropped training, batched/TensorRT tile inference, and learned Re-ID embeddings (e.g., ByteTrack/BoT-SORT).
+\end{itemize}
+
+\subsection{System Limitations, Ethical Considerations, and Conclusion}
+\begin{itemize}
+    \item Technical limitations: 4-DOF planar parallax limits, assumed constant 30~FPS timing on JPG sequences, non-real-time 4K tiling throughput, and 2D pixel versus geo-referenced metric coordinates.
+    \item Privacy and responsible deployment: anonymous track IDs without biometric identification.
+    \item Final synthesis of project outcomes and practical takeaways.
+\end{itemize}

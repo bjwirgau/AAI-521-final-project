@@ -1,0 +1,13 @@
+% ======================================================================
+% Appendix B: Dataset Audit and Classical Foreground Diagnostics
+% ======================================================================
+
+\section{Full Dataset Audit and Classical Foreground Ablations}
+\label{app:eda_blobs}
+
+\begin{itemize}
+    \item \textbf{Complete VisDrone2019-MOT-val Sequence Audit Table:} Resolution, frame span, Category~1 vs.\ Category~2 counts, unique IDs, heavy occlusion rate, median box size, and active pedestrian frame ranges.
+    \item \textbf{Stabilization Diagnostics:} Temporal average overlays, keyframe reset logs, and validity mask samples.
+    \item \textbf{Stabilized vs.\ Unstabilized Blob Recall Sweep (18 Configurations):} $1\times 1$, $3\times 3$, and $5\times 5$ morphology kernels across 15, 30, and 60~$\text{px}^2$ minimum areas stratified by target size bin.
+    \item \textbf{MOG2 Shadow Rejection, Watershed Trial, and Motion-Support Gating Tables:} Quantitative summaries from Notebook Section~6.3.
+\end{itemize}
