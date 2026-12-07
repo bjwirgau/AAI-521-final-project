@@ -18,6 +18,8 @@ class CameraMotionPreprocessor:
         self.proc_shape = None
         self.ref_features = None
         self.prev_features = None
+        self.prev_thumbnail = None
+        self.last_warp = None
 
     def _match_affine(self, kp_src, des_src, kp_dst, des_dst):
         """Estimate a similarity (partial affine) transform via Lowe ratio + RANSAC."""
@@ -121,93 +123,97 @@ class CameraMotionPreprocessor:
         gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
         keypoints, descriptors = self.orb.detectAndCompute(gray, None)
 
+        features = (keypoints, descriptors)
+        thumbnail = cv2.resize(resized, (32, 32), interpolation=cv2.INTER_AREA)
         if self.ref_features is None:
-            self.ref_features = (keypoints, descriptors)
-            self.prev_features = (keypoints, descriptors)
+            self.ref_features = self.prev_features = features
+            self.prev_thumbnail = thumbnail
+            self.last_warp = identity[:2]
             return self._unwarped_packet(
                 resized, full_valid, "reference", 1.0, scale_fwd, scale_inv, identity
             )
 
-        # Estimate frame-to-frame motion first to detect abrupt scene cuts.
-        prev_kp, prev_des = self.prev_features
-        prev_affine, prev_inliers, _ = self._match_affine(
-            prev_kp, prev_des, keypoints, descriptors
-        )
-        is_cut = False
-        if prev_affine is None or prev_inliers < self.cfg["min_inlier_ratio"]:
-            is_cut = True
-            prev_to_curr = identity
-        else:
+        prev_affine, prev_inliers, _ = self._match_affine(*self.prev_features, *features)
+        ref_affine, ref_inliers, _ = self._match_affine(*features, *self.ref_features)
+        min_inliers = self.cfg["min_inlier_ratio"]
+        prev_ok = prev_affine is not None and prev_inliers >= min_inliers
+        ref_ok = ref_affine is not None and ref_inliers >= min_inliers
+        prev_to_curr = identity
+        status = "aligned"
+
+        if prev_ok:
             prev_to_curr = affine_2x3_to_3x3(prev_affine)
-            shift_px = float(np.hypot(prev_affine[0, 2], prev_affine[1, 2]))
-            if shift_px > float(self.cfg["max_frame_jump_px"]):
-                is_cut = True
-
-        self.prev_features = (keypoints, descriptors)
-
-        if is_cut:
-            self.ref_features = (keypoints, descriptors)
-            return self._unwarped_packet(
-                resized,
-                full_valid,
-                "cut_reset",
-                prev_inliers,
-                scale_fwd,
-                scale_inv,
-                prev_to_curr,
+        elif ref_ok:
+            prev_to_curr = (
+                invert_3x3(affine_2x3_to_3x3(ref_affine))
+                @ affine_2x3_to_3x3(self.last_warp)
             )
+        elif self._scene_changed(self.prev_thumbnail, thumbnail):
+            status = "cut_reset"
+        elif len(self.prev_features[0]) < self.cfg["min_matches"] <= len(keypoints):
+            # An initially featureless reference cannot provide a motion estimate.
+            status = "keyframe_reset"
+        else:
+            # Hold the last known canvas and retry against the last reliable frame.
+            status = "alignment_uncertain"
 
-        # Align the current frame to the active reference keyframe.
-        ref_kp, ref_des = self.ref_features
-        ref_affine, ref_inliers, _ = self._match_affine(
-            keypoints, descriptors, ref_kp, ref_des
-        )
-        if ref_affine is None or ref_inliers < self.cfg["min_inlier_ratio"]:
-            self.ref_features = (keypoints, descriptors)
-            return self._unwarped_packet(
-                resized,
-                full_valid,
-                "keyframe_reset",
-                ref_inliers,
-                scale_fwd,
-                scale_inv,
-                prev_to_curr,
-            )
+        if prev_ok and (
+            not ref_ok
+            or np.linalg.norm(prev_affine[:, 2]) > self.cfg["max_frame_jump_px"]
+        ):
+            status = "keyframe_reset"
 
-        stabilized = cv2.warpAffine(
-            resized, ref_affine, (proc_w, proc_h), flags=cv2.INTER_LINEAR
-        )
+        if status == "alignment_uncertain":
+            warp = self.last_warp
+        elif status == "aligned":
+            warp = ref_affine
+        else:
+            warp = identity[:2]
+
         valid_mask = cv2.warpAffine(
-            full_valid, ref_affine, (proc_w, proc_h), flags=cv2.INTER_NEAREST
+            full_valid, warp, (proc_w, proc_h), flags=cv2.INTER_NEAREST
         )
         valid_fraction = float(np.mean(valid_mask > 0))
+        if status == "aligned" and valid_fraction < self.cfg["min_valid_fraction"]:
+            status = "keyframe_reset"
 
-        # Re-anchor when camera travel leaves too little overlap with the keyframe.
-        if valid_fraction < float(self.cfg["min_valid_fraction"]):
-            self.ref_features = (keypoints, descriptors)
+        if status in ("cut_reset", "keyframe_reset"):
+            self.ref_features = self.prev_features = features
+            self.prev_thumbnail = thumbnail
+            self.last_warp = identity[:2]
             return self._unwarped_packet(
-                resized,
-                full_valid,
-                "keyframe_reset",
-                ref_inliers,
-                scale_fwd,
-                scale_inv,
-                prev_to_curr,
+                resized, full_valid, status, max(prev_inliers, ref_inliers),
+                scale_fwd, scale_inv, prev_to_curr,
             )
 
-        warp_3x3 = affine_2x3_to_3x3(ref_affine)
-        raw_to_proc = warp_3x3 @ scale_fwd
-        proc_to_raw = invert_3x3(raw_to_proc)
+        if status == "aligned":
+            self.prev_features = features
+            self.prev_thumbnail = thumbnail
+            self.last_warp = warp
 
+        raw_to_proc = affine_2x3_to_3x3(warp) @ scale_fwd
         return {
-            "stabilized": stabilized,
+            "stabilized": cv2.warpAffine(
+                resized, warp, (proc_w, proc_h), flags=cv2.INTER_LINEAR
+            ),
             "resized": resized,
             "valid_mask": valid_mask,
-            "alignment_status": "aligned",
-            "inlier_ratio": ref_inliers,
+            "alignment_status": status,
+            "inlier_ratio": (
+                ref_inliers if status == "aligned" else max(prev_inliers, ref_inliers)
+            ),
             "valid_fraction": valid_fraction,
             "raw_to_proc": raw_to_proc,
-            "proc_to_raw": proc_to_raw,
+            "proc_to_raw": invert_3x3(raw_to_proc),
             "resized_to_raw": scale_inv,
             "prev_to_curr": prev_to_curr,
         }
+
+    @staticmethod
+    def _scene_changed(previous, current):
+        """Require a large appearance change as evidence in addition to failed matching."""
+        if float(cv2.absdiff(previous, current).mean()) < 45:
+            return False
+        previous_hist = cv2.calcHist([previous], [0, 1, 2], None, [8] * 3, [0, 256] * 3)
+        current_hist = cv2.calcHist([current], [0, 1, 2], None, [8] * 3, [0, 256] * 3)
+        return cv2.compareHist(previous_hist, current_hist, cv2.HISTCMP_BHATTACHARYYA) >= 0.7

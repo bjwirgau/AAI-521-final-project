@@ -98,14 +98,14 @@ class BlobDetector:
             detectShadows=bool(self.cfg["detect_shadows"]),
         )
 
-    def detect(self, frame_bgr, valid_mask):
+    def detect(self, frame_bgr, valid_mask, *, learning_rate=-1):
         """Extract filtered foreground blob boxes and masks for one stabilized frame.
 
         Returns:
             Tuple ``(boxes, clean_mask, raw_fg)`` where ``boxes`` is a list of
             ``[x, y, w, h]`` candidates in processed-frame coordinates.
         """
-        raw_fg = self.bg.apply(frame_bgr)
+        raw_fg = self.bg.apply(frame_bgr, learningRate=learning_rate)
         clean_mask = clean_foreground(
             raw_fg,
             valid_mask,

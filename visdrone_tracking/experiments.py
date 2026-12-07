@@ -22,14 +22,14 @@ from .detection import BlobDetector, ModelPreparer, PersonIdentifier
 from .detection.blobs import accepted_component_boxes, clean_foreground
 from .geometry import (
     box_iou,
-    clip_box,
+    box_corners,
+    enclosing_box,
     keyframe_canvas_transform,
     project_box_array,
-    transform_box,
-    valid_mask_coverage,
+    transform_points,
 )
 from .ingestion import IngestionSession, VisDroneDataset
-from .pipeline import TrackingPipeline
+from .pipeline import TrackingPipeline, project_detections
 from .tracking import MultiTracker, TrackingEvaluator
 from .tracking.evaluation import matched_pairs
 from .tracking.export import STATE_COLORS
@@ -156,6 +156,8 @@ def evaluate_occlusion_recovery(cfg, *, min_match_iou=0.30, capture_storyboard=T
             raw_shape = None
             proc_shape = None
             predicted_score_clean = True
+            check_frame = None
+            comparisons = []
 
             for packet in session:
                 processed = packet["processed"]
@@ -172,25 +174,35 @@ def evaluate_occlusion_recovery(cfg, *, min_match_iou=0.30, capture_storyboard=T
                         keyframe_canvas_transform(previous_record, record)
                     )
 
-                fwd = processed["raw_to_proc"]
                 inv = processed["proc_to_raw"]
-                dets = [
-                    {
-                        "bbox": transform_box(gt_box, fwd, clip_shape=proc_shape),
-                        "score": 1.0,
-                        "label": "pedestrian_gt",
-                        "category": 1,
-                        "descriptor": None,
-                    }
-                    for _, gt_box in gt_visible.get(frame_num, [])
-                ]
+                if status == "alignment_uncertain":
+                    dets = []
+                else:
+                    dets = project_detections(
+                        (
+                            {"bbox": gt_box, "score": 1.0, "label": "pedestrian_gt"}
+                            for _, gt_box in gt_visible.get(frame_num, [])
+                        ),
+                        processed,
+                        run_cfg["detector"]["min_valid_coverage"],
+                    )
                 active_tracks = tracker.update(dets)
+                if dets and (check_frame is None or check_frame < 25):
+                    check_frame = frame_num
+                    comparisons = []
+                    for det in dets:
+                        original = box_corners(det["raw_bbox"])
+                        restored = transform_points(det["corners"], inv)
+                        comparisons.append((
+                            box_iou(enclosing_box(original), enclosing_box(restored)),
+                            float(np.abs(restored - original).max()),
+                        ))
                 for track in active_tracks:
                     state = track.state
                     score = 1.0 if state != "predicted" else ""
                     if state == "predicted" and score != "":
                         predicted_score_clean = False
-                    raw_box = transform_box(track.box, inv, clip_shape=raw_shape)
+                    raw_box = track.box_in_raw_frame(inv, raw_shape)
                     tracks_by_frame[frame_num].append(
                         {
                             "frame": frame_num,
@@ -242,28 +254,6 @@ def evaluate_occlusion_recovery(cfg, *, min_match_iou=0.30, capture_storyboard=T
                     "duration_frames": duration,
                 }
             )
-
-    # Measure inverse raw-coordinate projection accuracy on a post-confirmation frame.
-    observed_frames = [
-        f_num
-        for f_num in sorted(tracks_by_frame)
-        if gt_visible.get(f_num)
-        and any(row["state"] == "observed" for row in tracks_by_frame[f_num])
-    ]
-    check_frame = next(
-        (f_num for f_num in observed_frames if f_num >= 25),
-        observed_frames[-1] if observed_frames else None,
-    )
-    round_trip_ious = []
-    if check_frame is not None:
-        obs_boxes = [
-            row["raw_box"]
-            for row in tracks_by_frame[check_frame]
-            if row["state"] == "observed"
-        ]
-        for _, gt_box in gt_visible.get(check_frame, []):
-            if obs_boxes:
-                round_trip_ious.append(max(box_iou(gt_box, box) for box in obs_boxes))
 
     storyboard = None
     if capture_storyboard and recovered and proc_shape is not None:
@@ -333,8 +323,9 @@ def evaluate_occlusion_recovery(cfg, *, min_match_iou=0.30, capture_storyboard=T
         "predicted_score_clean": predicted_score_clean,
         "inverse_check_frame": check_frame,
         "mean_inverse_iou": (
-            float(np.mean(round_trip_ious)) if round_trip_ious else None
+            float(np.mean([iou for iou, _ in comparisons])) if comparisons else None
         ),
+        "max_inverse_corner_error_px": max((err for _, err in comparisons), default=None),
         "events": recovered,
         "storyboard": storyboard,
     }
@@ -364,7 +355,7 @@ def _replay_tracker_ablation(
         elif status == "keyframe_reset" and previous_record is not None:
             tracker.remap_tracks(keyframe_canvas_transform(previous_record, record))
 
-        tracks = tracker.update(detections)
+        tracks = tracker.update([] if status == "alignment_uncertain" else detections)
         observed = []
         proc_to_raw = np.asarray(record["proc_to_raw"], dtype=np.float64)
         for track in tracks:
@@ -372,11 +363,7 @@ def _replay_tracker_ablation(
             if state == "observed":
                 observed_rows += 1
                 confirmed_ids.add(track.id)
-                box = (
-                    clip_box(track.raw_observation, raw_shape)
-                    if track.raw_observation is not None
-                    else transform_box(track.box, proc_to_raw, raw_shape)
-                )
+                box = track.box_in_raw_frame(proc_to_raw, raw_shape)
                 observed.append((track.id, box))
             elif state == "predicted":
                 predicted_rows += 1
@@ -449,22 +436,9 @@ def run_tracking_ablations(
                     if f_num not in cached_raw_dets:
                         cached_raw_dets[f_num] = identifier.detect(packet["raw"])
                     processed = packet["processed"]
-                    projected = []
-                    for det in cached_raw_dets[f_num]:
-                        box = transform_box(
-                            det["bbox"],
-                            processed["raw_to_proc"],
-                            processed["stabilized"].shape,
-                        )
-                        if (
-                            box[2] > 0
-                            and box[3] > 0
-                            and valid_mask_coverage(processed["valid_mask"], box)
-                            >= min_cov
-                        ):
-                            projected.append(
-                                {**det, "raw_bbox": tuple(det["bbox"]), "bbox": box}
-                            )
+                    projected = project_detections(
+                        cached_raw_dets[f_num], processed, min_cov,
+                    )
                     stream_records.append(
                         (f_num, dict(packet["record"]), packet["raw"].shape, projected)
                     )
@@ -672,6 +646,9 @@ def evaluate_blob_stabilization_sweep(
                     for detector in detectors.values():
                         detector.reset()
                     age = 0
+
+                if status == "alignment_uncertain":
+                    continue
 
                 frames = {
                     "Stabilized": processed["stabilized"],

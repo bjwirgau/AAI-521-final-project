@@ -1,10 +1,12 @@
 import unittest
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
 from visdrone_tracking.config import default_config
 from visdrone_tracking.geometry import keyframe_canvas_transform
+from visdrone_tracking.pipeline import project_detections
 from visdrone_tracking.tracking import MultiTracker, Track, TrackingEvaluator
 from visdrone_tracking.tracking.evaluation import detection_counts, matched_pairs
 
@@ -70,6 +72,28 @@ class TrackerTests(unittest.TestCase):
         np.testing.assert_allclose(track.kf.statePost[2:, 0], remap[:2, :2] @ [3, 4])
         track.predict()
         np.testing.assert_allclose(track.box[2:], np.abs(remap[:2, :2]) @ original_size)
+
+    def test_rotated_prediction_and_inverse_keyframe_remap_preserve_box(self):
+        matrix = np.eye(3)
+        matrix[:2] = cv2.getRotationMatrix2D((50, 50), 15, 1)
+        shape = (100, 100)
+        original = detection((35, 30, 10, 30))
+        det, = project_detections([original], {
+            "raw_to_proc": matrix,
+            "stabilized": np.zeros(shape),
+            "valid_mask": np.full(shape, 255, dtype=np.uint8),
+        }, 0.5)
+        track = Track(1, det, fps=10, min_hits=1)
+        track.predict()
+        np.testing.assert_allclose(
+            track.box_in_raw_frame(np.linalg.inv(matrix), shape), original["bbox"], atol=1e-5,
+        )
+        track.remap(np.linalg.inv(matrix))
+        track.remap(matrix)
+        track.predict()
+        np.testing.assert_allclose(
+            track.box_in_raw_frame(np.linalg.inv(matrix), shape), original["bbox"], atol=1e-5,
+        )
 
 
 class EvaluationTests(unittest.TestCase):

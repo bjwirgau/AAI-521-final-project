@@ -175,15 +175,21 @@ def decode_yolov8(output, meta, crop_shape, cfg):
     if not np.isfinite(arr).all():
         raise ValueError("Nonfinite network output")
 
-    scores = arr[:, 4 + cfg["person_class"]]
-    if scores.size and (scores.min() < -1e-5 or scores.max() > 1.00001):
+    class_scores = arr[:, 4:]
+    if class_scores.size and (
+        class_scores.min() < -1e-5 or class_scores.max() > 1.00001
+    ):
         raise ValueError("Expected class probabilities in [0,1], not logits")
 
+    scores = class_scores[:, cfg["person_class"]]
     max_score = float(scores.max()) if scores.size else 0.0
     scale_x, scale_y, left, top = meta
     boxes = []
     kept_scores = []
-    mask = scores >= cfg["confidence"]
+    # Use the highest-scoring class per anchor, as in standard YOLO inference.
+    mask = (class_scores.argmax(axis=1) == cfg["person_class"]) & (
+        scores > cfg["confidence"]
+    )
     for row, score in zip(arr[mask], scores[mask]):
         cx, cy, width, height = map(float, row[:4])
         unpadded = (
@@ -197,6 +203,44 @@ def decode_yolov8(output, meta, crop_shape, cfg):
             boxes.append(box)
             kept_scores.append(float(score))
     return boxes, kept_scores, max_score
+
+
+def _validate_onnx_metadata(path, cfg):
+    """Check declared input/output shapes when the optional ONNX reader is installed."""
+    if importlib.util.find_spec("onnx") is None:
+        return
+    import onnx
+
+    graph = onnx.load(path, load_external_data=False).graph
+    initializer_names = {initializer.name for initializer in graph.initializer}
+    inputs = [value for value in graph.input if value.name not in initializer_names]
+    if len(inputs) != 1 or len(graph.output) != 1:
+        raise ValueError(f"Expected one input and one raw YOLOv8 output in {path}")
+    size = cfg["input_size"]
+    input_dims = inputs[0].type.tensor_type.shape.dim
+    expected = (1, 3, size, size)
+    if len(input_dims) != len(expected) or any(
+        dim.HasField("dim_value") and dim.dim_value != count
+        for dim, count in zip(input_dims, expected)
+    ):
+        raise ValueError(
+            f"ONNX input shape in {path} does not match {expected}. "
+            "Set detector.input_size to match the model or export a compatible ONNX."
+        )
+    output_dims = graph.output[0].type.tensor_type.shape.dim
+    channels = 4 + cfg["num_classes"]
+    if (
+        len(output_dims) != 3
+        or (output_dims[0].HasField("dim_value") and output_dims[0].dim_value != 1)
+        or all(
+            dim.HasField("dim_value") and dim.dim_value != channels
+            for dim in output_dims[1:]
+        )
+    ):
+        raise ValueError(
+            f"ONNX output in {path} does not match a batch-1 YOLOv8 head "
+            f"with {cfg['num_classes']} classes. Check detector.num_classes and the export."
+        )
 
 
 class PersonIdentifier:
@@ -213,21 +257,28 @@ class PersonIdentifier:
             raise FileNotFoundError(f"Model missing: {self.model_path}")
 
         if cfg["backend"] == "opencv_dnn":
+            _validate_onnx_metadata(self.model_path, cfg)
             self.net = cv2.dnn.readNetFromONNX(str(self.model_path))
             self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
             self.net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
         else:
-            self.device = TorchRuntime.resolve_device(cfg["device"])
+            requested = TorchRuntime.resolve_device(cfg["device"])
             try:
                 from ultralytics import YOLO
+                from ultralytics.utils.torch_utils import select_device
             except ImportError as exc:
                 raise RuntimeError(
                     "Install ultralytics in this kernel and restart it before "
                     "running inference."
                 ) from exc
-            self.model = YOLO(str(self.model_path))
-            if len(self.model.names) != cfg["num_classes"]:
+            yolo = YOLO(str(self.model_path))
+            if yolo.task != "detect" or getattr(yolo.model, "end2end", False):
+                raise ValueError("Expected a YOLOv8 detection checkpoint with a raw head")
+            if len(yolo.names) != cfg["num_classes"]:
                 raise ValueError("Model class count differs from configuration")
+            self.torch = TorchRuntime.load()
+            self.device = select_device(requested)
+            self.model = yolo.model.to(self.device).float().eval()
             print(f"Ultralytics inference device: {self.device}")
 
     def detect(self, frame):
@@ -244,47 +295,26 @@ class PersonIdentifier:
 
         for x, y, width, height in windows:
             crop = frame[y : y + height, x : x + width]
+            canvas, meta = letterbox(crop, self.cfg["input_size"])
+            blob = cv2.dnn.blobFromImage(canvas, 1.0 / 255.0, swapRB=True)
             if self.cfg["backend"] == "opencv_dnn":
-                canvas, meta = letterbox(crop, self.cfg["input_size"])
-                blob = cv2.dnn.blobFromImage(
-                    canvas,
-                    1.0 / 255.0,
-                    (self.cfg["input_size"], self.cfg["input_size"]),
-                    swapRB=True,
-                    crop=False,
-                )
                 self.net.setInput(blob)
                 try:
                     output = self.net.forward()
                 except cv2.error as exc:
                     raise RuntimeError(
-                        "OpenCV DNN inference failed; use the static YOLOv8 export "
-                        "settings above or select the explicit Ultralytics backend"
+                        "OpenCV DNN inference failed. Check detector.input_size, "
+                        "the static YOLOv8 ONNX export, and the OpenCV version."
                     ) from exc
-                tile_boxes, tile_scores, tile_max = decode_yolov8(
-                    output, meta, crop.shape, self.cfg
-                )
             else:
-                result = self.model.predict(
-                    crop,
-                    imgsz=self.cfg["input_size"],
-                    conf=self.cfg["confidence"],
-                    iou=self.cfg["nms_iou"],
-                    classes=[self.cfg["person_class"]],
-                    device=self.device,
-                    verbose=False,
-                )[0]
-                tile_boxes = []
-                tile_scores = []
-                xyxy_arr = result.boxes.xyxy.cpu().numpy()
-                conf_arr = result.boxes.conf.cpu().numpy()
-                for xyxy, score in zip(xyxy_arr, conf_arr):
-                    x1, y1, x2, y2 = map(float, xyxy)
-                    tile_boxes.append((x1, y1, x2 - x1, y2 - y1))
-                    tile_scores.append(float(score))
-                # Ultralytics exposes post-threshold scores only.
-                tile_max = max(tile_scores, default=0.0)
-
+                with self.torch.inference_mode():
+                    prediction = self.model(self.torch.from_numpy(blob).to(self.device))
+                    if isinstance(prediction, (tuple, list)):
+                        prediction = prediction[0]
+                    output = prediction.cpu().numpy()
+            tile_boxes, tile_scores, tile_max = decode_yolov8(
+                output, meta, crop.shape, self.cfg
+            )
             max_score = max(max_score, tile_max)
             for box, score in zip(tile_boxes, tile_scores):
                 boxes.append((box[0] + x, box[1] + y, box[2], box[3]))
@@ -318,6 +348,10 @@ class PersonIdentifier:
             "tiles": len(windows),
             "before_global_nms": len(boxes),
             "detections": len(detections),
-            "max_person_score": max_score,
+            "max_pre_threshold_person_score": max_score,
+            "max_accepted_person_score": max(
+                (det["score"] for det in detections), default=None
+            ),
+            "max_person_score": max_score,  # Compatibility with existing run summaries.
         }
         return detections

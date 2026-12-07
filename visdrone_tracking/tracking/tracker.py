@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from ..geometry import box_center, transform_box
+from ..geometry import box_center, box_corners, clip_box, enclosing_box, transform_points
 
 
 class Track:
@@ -14,7 +14,8 @@ class Track:
         """Initialize a tentative (or confirmed if ``min_hits <= 1``) track."""
         self.id = track_id
         self.box = tuple(det["bbox"])
-        self.size_ema = np.array(self.box[2:], dtype=float)
+        self.corners = self._detection_corners(det)
+        self._edges = self.corners[1:3] - self.corners[0]
         self.label = det["label"]
         self.category = det.get("category", 1)
         self.last_score = float(det["score"])
@@ -41,7 +42,7 @@ class Track:
         self.kf.processNoiseCov = np.diag([0.05, 0.05, 0.5, 0.5]).astype(np.float32)
         self.kf.measurementNoiseCov = np.eye(2, dtype=np.float32) * 4.0
         self.kf.errorCovPost = np.eye(4, dtype=np.float32) * 100.0
-        self.kf.statePost = np.r_[box_center(self.box), 0.0, 0.0].astype(
+        self.kf.statePost = np.r_[self.corners.mean(axis=0), 0.0, 0.0].astype(
             np.float32
         ).reshape(4, 1)
 
@@ -56,6 +57,23 @@ class Track:
         if not self.confirmed:
             return "tentative"
         return "predicted" if self.missed else "observed"
+
+    @staticmethod
+    def _detection_corners(det):
+        if "corners" in det:
+            return np.asarray(det["corners"], dtype=float)
+        return box_corners(det["bbox"])
+
+    @property
+    def size_ema(self):
+        """Return the enclosing width and height of the smoothed track geometry."""
+        return np.abs(self._edges).sum(axis=0)
+
+    def box_in_raw_frame(self, proc_to_raw, raw_shape):
+        """Use the original observation or project predicted corners into the source."""
+        if self.missed == 0 and self.raw_observation is not None:
+            return clip_box(self.raw_observation, raw_shape)
+        return enclosing_box(transform_points(self.corners, proc_to_raw), raw_shape)
 
     def remap(self, matrix):
         """Project Kalman state, covariances, size EMA, and box across a keyframe reset.
@@ -87,33 +105,36 @@ class Track:
         self.kf.measurementNoiseCov = (
             linear @ self.kf.measurementNoiseCov @ linear.T
         ).astype(np.float32)
-        self.size_ema = np.abs(linear) @ self.size_ema
-        self.box = transform_box(self.box, mat)
+        self._edges = self._edges @ linear.T
+        self.corners = transform_points(self.corners, mat)
+        self.box = enclosing_box(self.corners)
 
     def predict(self):
         """Advance the Kalman filter by one frame and mark the track unmeasured."""
         if self.missed:
             self.hit_streak = 0
         pred = self.kf.predict().reshape(-1)
-        width, height = self.size_ema
-        self.box = (
-            float(pred[0] - width / 2.0),
-            float(pred[1] - height / 2.0),
-            float(width),
-            float(height),
-        )
+        horizontal, vertical = self._edges / 2
+        self.corners = pred[:2] + np.array([
+            -horizontal - vertical, horizontal - vertical,
+            -horizontal + vertical, horizontal + vertical,
+        ])
+        self.box = enclosing_box(self.corners)
         self.missed += 1
         self.age += 1
         self.raw_observation = None
 
     def update(self, det):
         """Correct the Kalman filter with a matched detection dictionary."""
-        self.kf.correct(box_center(det["bbox"]).reshape(2, 1))
+        self.corners = self._detection_corners(det)
+        self.kf.correct(self.corners.mean(axis=0).astype(np.float32).reshape(2, 1))
         self.box = tuple(det["bbox"])
-        size = np.array(self.box[2:], dtype=float)
+        edges = self.corners[1:3] - self.corners[0]
+        size = np.linalg.norm(edges, axis=1)
+        prior_size = np.linalg.norm(self._edges, axis=1)
         # Ignore sudden partial-crop collapses when updating the smoothed size EMA.
-        if np.all(size >= 0.6 * self.size_ema):
-            self.size_ema = 0.8 * self.size_ema + 0.2 * size
+        if np.all((size > 0) & (size >= 0.6 * prior_size)):
+            self._edges = edges * ((0.8 * prior_size + 0.2 * size) / size)[:, None]
         self.last_score = float(det["score"])
         self.raw_observation = det.get("raw_bbox")
         self.motion = det.get("motion", {})
@@ -168,6 +189,9 @@ class MultiTracker:
         use_appearance = self.cfg["use_appearance"]
         appearance_gate = self.cfg["appearance_gate"]
         appearance_weight = self.cfg["appearance_weight"]
+        detection_centers = [
+            Track._detection_corners(det).mean(axis=0) for det in detections
+        ]
 
         for row_idx, track in enumerate(self.tracks):
             # Gradually widen the spatial search gate while a track coasts unseen.
@@ -176,7 +200,7 @@ class MultiTracker:
             for col_idx, det in enumerate(detections):
                 if track.category != det.get("category", 1):
                     continue
-                dist = float(np.linalg.norm(track_center - box_center(det["bbox"])))
+                dist = float(np.linalg.norm(track_center - detection_centers[col_idx]))
                 if dist > gate:
                     continue
                 cost_value = dist / gate

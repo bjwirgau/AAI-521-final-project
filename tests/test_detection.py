@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -108,6 +109,7 @@ def yolo_output():
     output = np.zeros((1, 84, 2), dtype=np.float32)
     output[0, :4, 0], output[0, 4, 0] = [160, 320, 160, 160], 0.9
     output[0, :4, 1], output[0, 6, 1] = [160, 320, 160, 160], 0.99
+    output[0, 4, 1] = 0.95  # Person clears the threshold but loses to another class.
     return output
 
 
@@ -120,7 +122,7 @@ class PersonDetectorTests(unittest.TestCase):
         for batch in (output, output.transpose(0, 2, 1)):
             boxes, scores, maximum = decode_yolov8(batch, meta, frame.shape, cfg)
             self.assertEqual(boxes, [(50, 50, 100, 100)])
-            self.assertAlmostEqual(maximum, 0.9)
+            self.assertAlmostEqual(maximum, 0.95)
             self.assertEqual(len(scores), 1)
         with self.assertRaisesRegex(ValueError, "Wrong YOLO layout"):
             decode_yolov8(np.zeros((1, 300, 6)), meta, frame.shape, cfg)
@@ -142,7 +144,8 @@ class PersonDetectorTests(unittest.TestCase):
             net = Mock()
             net.forward.return_value = yolo_output()
             frame = np.zeros((200, 400, 3), dtype=np.uint8)
-            with patch("visdrone_tracking.detection.person.cv2.dnn.readNetFromONNX", return_value=net), \
+            with patch("visdrone_tracking.detection.person._validate_onnx_metadata"), \
+                    patch("visdrone_tracking.detection.person.cv2.dnn.readNetFromONNX", return_value=net), \
                     patch("visdrone_tracking.detection.person.tile_windows", return_value=[(0, 0, 400, 200)] * 2):
                 identifier = PersonIdentifier(cfg)
                 predictions = identifier.detect(frame)
@@ -150,6 +153,8 @@ class PersonDetectorTests(unittest.TestCase):
             self.assertEqual(len(predictions), 1)
             self.assertEqual(predictions[0]["bbox"], (50, 50, 100, 100))
             self.assertAlmostEqual(sum(predictions[0]["descriptor"]), 1.0)
+            self.assertAlmostEqual(identifier.stats["max_pre_threshold_person_score"], 0.95)
+            self.assertAlmostEqual(identifier.stats["max_accepted_person_score"], 0.9)
 
     def test_ultralytics_receives_resolved_torch_device(self):
         with TemporaryDirectory() as tmp:
@@ -157,20 +162,29 @@ class PersonDetectorTests(unittest.TestCase):
             weights = Path(tmp) / "fixture.pt"
             weights.touch()
             cfg["weights"] = str(weights)
-            result = SimpleNamespace(boxes=SimpleNamespace(
-                xyxy=Mock(), conf=Mock(),
-            ))
-            result.boxes.xyxy.cpu.return_value.numpy.return_value = np.array([[2, 3, 20, 30]])
-            result.boxes.conf.cpu.return_value.numpy.return_value = np.array([0.9])
-            model = Mock(names=list(range(80)))
-            model.predict.return_value = [result]
-            with patch.dict(sys.modules, {"ultralytics": SimpleNamespace(YOLO=lambda _: model)}), \
+            model = Mock(end2end=False)
+            model.to.return_value.float.return_value.eval.return_value = model
+            model.return_value = (Mock(), {})
+            model.return_value[0].cpu.return_value.numpy.return_value = yolo_output()
+            yolo = SimpleNamespace(model=model, task="detect", names=list(range(80)))
+            torch = Mock(inference_mode=nullcontext)
+            select = Mock(return_value="mps")
+            modules = {
+                "ultralytics": SimpleNamespace(YOLO=lambda _: yolo),
+                "ultralytics.utils.torch_utils": SimpleNamespace(select_device=select),
+            }
+            with patch.dict(sys.modules, modules), \
+                    patch.object(TorchRuntime, "load", return_value=torch), \
                     patch.object(TorchRuntime, "resolve_device", return_value="mps") as resolve:
                 identifier = PersonIdentifier(cfg)
-                predictions = identifier.detect(np.zeros((100, 100, 3), dtype=np.uint8))
+                predictions = identifier.detect(np.zeros((200, 400, 3), dtype=np.uint8))
             resolve.assert_called_once_with("auto")
-            self.assertEqual(model.predict.call_args.kwargs["device"], "mps")
-            self.assertEqual(predictions[0]["bbox"], (2, 3, 18, 27))
+            select.assert_called_once_with("mps")
+            model.to.assert_called_once_with("mps")
+            torch.from_numpy.return_value.to.assert_called_once_with("mps")
+            self.assertEqual([det["bbox"] for det in predictions], [(50, 50, 100, 100)])
+            self.assertAlmostEqual(identifier.stats["max_pre_threshold_person_score"], 0.95)
+            self.assertAlmostEqual(identifier.stats["max_accepted_person_score"], 0.9)
 
     def test_model_preparer_uses_local_files_and_respects_offline_setting(self):
         with TemporaryDirectory() as tmp:

@@ -32,6 +32,41 @@ Extract each **VisDrone2019-MOT** split into its own directory under `data/raw/`
 
 Shared configuration, geometry, diagnostics, and reusable evaluation/ablation routines ([`experiments.py`](visdrone_tracking/experiments.py)) stay at the package root with the streaming pipeline.
 
+## Compare blob proposals with YOLO
+
+Run tracking on separate labeled VisDrone sequences for training, validation, and final testing, then reuse their saved run directories. The offline experiment uses HOG to describe local edges in the saved blob crops and fits a linear SVM to distinguish pedestrian proposals from background. Pretrained tiled YOLOv8s provides a comparison that can detect pedestrians independently of motion.
+
+```bash
+python -m visdrone_tracking.tracking.blob_baseline \
+  --train-run outputs/merged_tracking/TRAIN_RUN \
+  --validation-run outputs/merged_tracking/VALIDATION_RUN \
+  --test-run outputs/merged_tracking/HELD_OUT_RUN \
+  --output-dir outputs/blob_baseline/experiment_01
+```
+
+Repeat any run flag to include more sequences. All splits must use distinct sequence IDs. The experiment fits each SVM on training proposals only, tries `C` values of 0.01, 0.1, 1, and 10, and selects the highest validation F1 at IoU 0.50 on all frames. Ties favor the smaller `C`. It saves the frozen model as `blob_person_svm.xml` and records the selection in `validation.json` before generating `comparison.json` from the final test. The report includes category 1 precision, recall, and proposal recall for all frames and for post-warmup frames.
+
+To freeze the model before generating any test predictions, call `fit_validated_blob_detector(train_runs, validation_runs, output_dir)` first, then call `evaluate_frozen_blob_detector(test_runs, output_dir)` after the untouched test run is ready. The experiment uses the source paths in each manifest by default. Use `--dataset-root` for moved runs that share one dataset root.
+
+### Recorded train, validation, and test split
+
+| Role | VisDrone split | Sequence | Frames used |
+| --- | --- | --- | ---: |
+| Fit the SVMs | MOT-val | `uav0000086_00000_v` | 464 |
+| Select `C` | MOT-val | `uav0000117_02622_v` | First 120 |
+| Final test | MOT-test-dev | `uav0000297_00000_v` | All 146 |
+
+The full test sequence was selected as the shortest labeled MOT-test-dev clip with category 1 pedestrian annotations, before scoring any test predictions. The selected SVM was saved before running the pipeline on this clip. The test reused the validation run's tiled YOLOv8s ONNX settings, including confidence 0.20 and NMS IoU 0.45. This is a single-sequence final test drawn from the official test-dev split. The metrics are the project's diagnostic scores.
+
+The fit used 1,128 positive and 4,512 sampled negative proposals. Validation F1 was 0.388%, **0.528%**, 0.272%, and 0.221% for `C = 0.01, 0.1, 1, 10`, respectively, so the frozen model used `C = 0.1`.
+
+| Detector | Test precision, all 146 frames | Test recall, all 146 frames | Test precision, 85 post-warmup frames | Test recall, 85 post-warmup frames |
+| --- | ---: | ---: | ---: | ---: |
+| Blob + HOG/SVM | 22.83% | 5.22% | 22.83% | 8.47% |
+| Pretrained YOLOv8s | 40.11% | 54.41% | 41.75% | 50.78% |
+
+The unfiltered blob proposals reached 7.09% recall on all test frames and 11.50% after warmup. That limited the classifier's achievable recall on this clip. The machine-readable validation and test results are in `outputs/blob_baseline/item3_validation_test/`.
+
 ## Tests
 
 Run the notebook's test cell or run the suite from the repository root.

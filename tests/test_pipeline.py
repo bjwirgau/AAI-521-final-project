@@ -76,6 +76,31 @@ class PipelineTests(unittest.TestCase):
         if not ready:
             self.skipTest("OpenCV's mp4v encoder is unavailable")
 
+    def test_uncertain_registration_coasts_and_recovers_same_track(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.require_video_encoder(root)
+            cfg = image_config(root, frames=(0, 0, 0, 0))
+            cfg["stabilize"] = True
+            cfg["tracking"]["min_hits"] = 1
+            rng = np.random.default_rng(9)
+            original = rng.integers(0, 256, (200, 300, 3), dtype=np.uint8)
+            moved = cv2.warpAffine(original, np.float32([[1, 0, 8], [0, 1, 5]]), (300, 200))
+            blurred = cv2.GaussianBlur(moved, (41, 41), 0)
+            for i, image in enumerate((original, moved, blurred, moved), 1):
+                cv2.imwrite(str(Path(cfg["source"]) / f"{i:06d}.jpg"), image)
+            identifier = Mock(model_path=None, stats={"max_person_score": 0.8})
+            identifier.detect.return_value = [detection()]
+            out = TrackingPipeline(cfg, identifier=identifier).run()["output_dir"]
+            rows = read_csv(out / "tracks.csv")
+            self.assertEqual([r["alignment_status"] for r in rows],
+                             ["reference", "aligned", "alignment_uncertain", "aligned"])
+            self.assertEqual([r["state"] for r in rows],
+                             ["observed", "observed", "predicted", "observed"])
+            self.assertEqual({r["track_id"] for r in rows}, {"1"})
+            frames = [json.loads(line) for line in (out / "frames.jsonl").read_text().splitlines()]
+            self.assertEqual(frames[1]["raw_to_proc"], frames[2]["raw_to_proc"])
+
     def test_labeled_clip_exports_in_original_coordinates_and_keeps_short_gap_id(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

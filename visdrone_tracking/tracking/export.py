@@ -7,8 +7,6 @@ import re
 
 import cv2
 
-from ..geometry import clip_box, transform_box
-
 TRACK_FIELDS = [
     "frame_idx",
     "source_frame_num",
@@ -83,12 +81,7 @@ class TrackingExporter:
         """Serialize one track row and draw its raw-coordinate overlay box."""
         processed = packet["processed"]
         observed = track.missed == 0
-        if observed and track.raw_observation is not None:
-            original_box = clip_box(track.raw_observation, annotated.shape)
-        else:
-            original_box = transform_box(
-                track.box, processed["proc_to_raw"], annotated.shape
-            )
+        original_box = track.box_in_raw_frame(processed["proc_to_raw"], annotated.shape)
         raw_x, raw_y, raw_w, raw_h = original_box
         proc_x, proc_y, proc_w, proc_h = track.box
         motion = track.motion if observed else {}

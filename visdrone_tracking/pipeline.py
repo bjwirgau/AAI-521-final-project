@@ -10,9 +10,28 @@ import warnings
 from .config import validate_config
 from .detection import BlobDetector, ModelPreparer, PersonIdentifier
 from .diagnostics import BlobDiagnostics, IngestionDiagnostics, render_person_detections
-from .geometry import keyframe_canvas_transform, transform_box, valid_mask_coverage
+from .geometry import (
+    box_corners, enclosing_box, keyframe_canvas_transform, transform_points,
+    valid_mask_coverage,
+)
 from .ingestion import IngestionSession
 from .tracking import MultiTracker, TrackingEvaluator, TrackingExporter
+
+
+def project_detections(detections, processed, min_coverage):
+    """Keep oriented measurement corners alongside the clipped canvas box."""
+    mapped = []
+    for det in detections:
+        corners = transform_points(box_corners(det["bbox"]), processed["raw_to_proc"])
+        box = enclosing_box(corners, processed["stabilized"].shape)
+        if (
+            box[2] > 0 and box[3] > 0
+            and valid_mask_coverage(processed["valid_mask"], box) >= min_coverage
+        ):
+            mapped.append({
+                **det, "raw_bbox": tuple(det["bbox"]), "bbox": box, "corners": corners,
+            })
+    return mapped
 
 
 class TrackingPipeline:
@@ -37,22 +56,6 @@ class TrackingPipeline:
                     encoding="utf-8",
                 )
             raise
-
-    def _project_detections(self, detections, processed):
-        """Project raw-frame detections into stabilized coordinates and filter by mask."""
-        transform = processed["raw_to_proc"]
-        valid_mask = processed["valid_mask"]
-        min_coverage = self.cfg["detector"]["min_valid_coverage"]
-        mapped = []
-        for det in detections:
-            box = transform_box(det["bbox"], transform, processed["stabilized"].shape)
-            if (
-                box[2] > 0
-                and box[3] > 0
-                and valid_mask_coverage(valid_mask, box) >= min_coverage
-            ):
-                mapped.append({**det, "raw_bbox": tuple(det["bbox"]), "bbox": box})
-        return mapped
 
     def _run(self, ingestion):
         """Stream all frames through blob, person, tracker, and export stages."""
@@ -109,11 +112,15 @@ class TrackingPipeline:
 
                 stabilized = processed["stabilized"]
                 valid_mask = processed["valid_mask"]
-                candidates, clean_mask, raw_fg = blobs.detect(stabilized, valid_mask)
+                uncertain = status == "alignment_uncertain"
+                candidates, clean_mask, raw_fg = blobs.detect(
+                    stabilized, valid_mask, learning_rate=0 if uncertain else -1,
+                )
                 warmup = frames_since_reset < cfg["blob"]["warmup_frames"]
                 if warmup:
                     candidates = []
-                frames_since_reset += 1
+                if not uncertain:
+                    frames_since_reset += 1
 
                 frame_number = packet["source_frame_num"]
                 blob_stats = blob_diagnostics.observe(
@@ -127,8 +134,9 @@ class TrackingPipeline:
                     evaluator.rows_for(frame_number),
                 )
 
-                detections = self._project_detections(
-                    identifier.detect(packet["raw"]), processed
+                detections = project_detections(
+                    identifier.detect(packet["raw"]), processed,
+                    cfg["detector"]["min_valid_coverage"],
                 )
                 detections = blobs.add_motion_evidence(
                     detections, candidates, clean_mask, valid_mask, warmup
@@ -138,7 +146,7 @@ class TrackingPipeline:
                 max_score = max(max_score, stats.get("max_person_score", 0.0))
                 total_detections += len(detections)
 
-                tracks = tracker.update(detections)
+                tracks = tracker.update([] if uncertain else detections)
                 observed = exporter.write_frame(packet, tracks, len(detections))
                 evaluator.observe(frame_number, detections, observed)
                 record.update(
@@ -147,7 +155,7 @@ class TrackingPipeline:
                     blob_statistics=blob_stats,
                     detector_stats=stats,
                     detections=[
-                        {k: v for k, v in det.items() if k != "descriptor"}
+                        {k: v for k, v in det.items() if k not in ("descriptor", "corners")}
                         for det in detections
                     ],
                 )

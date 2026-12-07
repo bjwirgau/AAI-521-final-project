@@ -24,24 +24,24 @@ def invert_3x3(matrix):
     return np.linalg.inv(np.asarray(matrix, dtype=np.float64))
 
 
-def transform_box(box_xywh, matrix_3x3, clip_shape=None):
-    """Transform an ``(x, y, w, h)`` box through a 3x3 matrix.
-
-    Projects all four corners and returns the axis-aligned enclosing
-    ``(x, y, w, h)`` box, optionally clipped to ``clip_shape`` (``H, W[, C]``).
-    """
+def box_corners(box_xywh):
+    """Return the corners in top-left, top-right, bottom-left, bottom-right order."""
     x, y, width, height = map(float, box_xywh)
-    corners = np.array(
-        [
-            [x, y, 1.0],
-            [x + width, y, 1.0],
-            [x, y + height, 1.0],
-            [x + width, y + height, 1.0],
-        ],
-        dtype=np.float64,
+    return np.array(
+        [[x, y], [x + width, y], [x, y + height], [x + width, y + height]]
     )
-    mapped = (np.asarray(matrix_3x3, dtype=np.float64) @ corners.T).T
-    mapped = mapped[:, :2] / mapped[:, 2:3]
+
+
+def transform_points(points, matrix_3x3):
+    """Map XY points through a homogeneous coordinate transform."""
+    points = np.asarray(points, dtype=np.float64)
+    matrix = np.asarray(matrix_3x3, dtype=np.float64)
+    mapped = points @ matrix[:, :2].T + matrix[:, 2]
+    return mapped[:, :2] / mapped[:, 2:3]
+
+
+def enclosing_box(mapped, clip_shape=None):
+    """Enclose XY points in an axis-aligned box, optionally clipped to an image."""
     x1 = float(mapped[:, 0].min())
     y1 = float(mapped[:, 1].min())
     x2 = float(mapped[:, 0].max())
@@ -53,6 +53,11 @@ def transform_box(box_xywh, matrix_3x3, clip_shape=None):
         x2 = max(0.0, min(float(img_w), x2))
         y2 = max(0.0, min(float(img_h), y2))
     return (x1, y1, max(0.0, x2 - x1), max(0.0, y2 - y1))
+
+
+def transform_box(box_xywh, matrix_3x3, clip_shape=None):
+    """Project the corners of an XYWH box and enclose them in the destination."""
+    return enclosing_box(transform_points(box_corners(box_xywh), matrix_3x3), clip_shape)
 
 
 def project_box_array(boxes, matrix_3x3):
