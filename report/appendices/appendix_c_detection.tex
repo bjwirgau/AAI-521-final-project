@@ -2,12 +2,101 @@
 % Appendix C: Detection Fine-Tuning and Model Comparison Artifacts
 % ======================================================================
 
-\section{YOLOv8s Fine-Tuning Curves, Calibration, and Per-Sequence Comparisons}
+\section{Pedestrian Detection and Domain Adaptation Artifacts}
 \label{app:detection}
 
-\begin{itemize}
-    \item \textbf{VisDrone2019-DET Fine-Tuning Curves:} 20-epoch training/validation loss, $\text{mAP@50}$, and $\text{mAP@50--95}$ plots (\texttt{outputs/training/yolov8s\_visdrone/}).
-    \item \textbf{Development Confidence Calibration Curve:} Precision--recall and F1 sweep across $\texttt{conf} \in [0.15, 0.60]$ selecting the frozen $\texttt{conf} = 0.45$ operating point.
-    \item \textbf{Model Characteristics Matrix:} Classical MOG2 vs.\ Zero-Shot COCO YOLOv8s vs.\ VisDrone-Fine-Tuned YOLOv8s.
-    \item \textbf{Full Per-Sequence Detection and Tracking Comparison Tables:} Sequence-by-sequence metrics across all seven Dev and Held-Out clips (2,846 frames).
-\end{itemize}
+\subsection{Training and Calibration Evidence}
+
+The figures and comparison values in this appendix come from Section~6.5.1 of
+the project notebook at commit \texttt{16f0a56}. That notebook paired the
+fine-tuned run with the COCO baseline from snapshot \texttt{32fc5ce}.
+The current notebook records a later COCO baseline rerun and documents that
+the original fine-tuned run files were unavailable for that rerun
+\parencite{mccarthy2026aerial}.
+
+Figure~\ref{fig:detection_training} shows the decline in box and
+classification loss over the 20 training epochs. At epoch 20, the mean
+average precision (mAP) on DET validation was 37.0\% at IoU~0.50 and 21.3\%
+when averaged over IoU thresholds from 0.50 to 0.95. At IoU~0.50, average
+precision was 38.9\% for \textit{pedestrian} and 28.8\% for \textit{people}.
+
+\begin{figure}[H]
+    \caption{YOLOv8s Training and Validation on VisDrone2019-DET}
+    \label{fig:detection_training}
+    {\centering\includegraphics[width=\textwidth]{detection_training.png}\par}
+    \figurenote{The right panel shows detection metrics across all 10
+        classes. Reproduced from the archived project notebook
+        \parencite{mccarthy2026aerial}.}
+\end{figure}
+
+The confidence sweep used 1,102 frames from the three development clips.
+The code makes one tiled detector pass at the lowest threshold (0.15) and
+rescores the retained detections at increments of 0.05 up to 0.60. It selects
+the highest pooled visible-pedestrian $F_{1}$ and uses precision to break
+ties. Figure~\ref{fig:detection_calibration} shows the selected threshold
+of 0.45, with 63.2\% precision, 64.8\% recall, and 64.0\% $F_{1}$.
+
+\begin{figure}[H]
+    \caption{Development-Set Confidence Calibration for Fine-Tuned YOLOv8s}
+    \label{fig:detection_calibration}
+    {\centering\includegraphics[width=\textwidth]{detection_calibration.png}\par}
+    \figurenote{The highlighted setting was fixed before evaluation on
+        held-out clips. Reproduced from the archived project notebook
+        \parencite{mccarthy2026aerial}.}
+\end{figure}
+
+\subsection{Recall Across Viewpoints}
+
+Table~\ref{tab:detection_viewpoint_recall} gives two held-out examples from
+the paired run. The top-down sequence showed higher visible recall with
+the fine-tuned setting, while recall remained low in the 4K sequence.
+The 4K frame requires 40 native-resolution crops plus a full-frame pass.
+The additional passes preserve the available detail at the cost of more
+inference per frame \parencite{mccarthy2026aerial}.
+
+\begin{table}[H]
+    \caption{Visible Pedestrian Recall in Two Held-Out Sequences}
+    \label{tab:detection_viewpoint_recall}
+    \centering
+    \begin{tabular}{lrrr}
+        \toprule
+        Sequence & Frames & COCO pretrained & VisDrone fine-tuned \\
+        \midrule
+        \texttt{uav0000305\_00000\_v} & 184 & 6.1\% & 37.8\% \\
+        \texttt{uav0000268\_05773\_v} & 978 & 9.1\% & 0.8\% \\
+        \bottomrule
+    \end{tabular}
+    \tablenote{The confidence thresholds were 0.20 for COCO and 0.45 for
+        VisDrone. Values are project diagnostic recall at IoU $\geq 0.50$.}
+\end{table}
+
+\subsection{Reproduction Code}
+
+The following code uses the detector's tile generator to check the number of
+inference windows for a 4K frame. The last tiles along each axis are anchored
+to the frame edge, which can increase overlap there.
+
+\begin{verbatim}
+from visdrone_tracking.detection.person import tile_windows
+
+windows = tile_windows((2160, 3840, 3), 640, 0.25,
+                       include_full=True)
+print(len(windows))  # 41: 40 crops and 1 full frame
+\end{verbatim}
+
+With the VisDrone2019-MOT validation sequences and COCO-pretrained
+\texttt{yolov8s.pt} installed, run the following from the repository root
+to prepare the DET data, fine-tune the ten-class detector, calibrate confidence,
+and score the full MOT validation sequences.
+
+\begin{verbatim}
+python scripts/train_visdrone_yolo.py --epochs 20 --batch 8 --keep-zips
+\end{verbatim}
+
+The training script uses 640-pixel input, AdamW, cosine learning-rate decay,
+and seed 42. It checks DET image paths and sequence identifiers against MOT
+validation, converts valid labels to normalized YOLO boxes, and maps
+\textit{pedestrian} to class~0 and \textit{people} to class~1. The evaluation
+script filters predictions to class~0 and freezes the confidence selected on
+the development clips before scoring the held-out clips
+\parencite{mccarthy2026aerial}.

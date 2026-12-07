@@ -1,45 +1,56 @@
 % ======================================================================
 % Section: Pedestrian Detection and Domain Adaptation (Target: ~2.25 pp.)
-% Outline only — replace bullets with APA 7 double-spaced prose.
 % ======================================================================
 
 \section{Pedestrian Detection and Domain Adaptation}
 
 \subsection{Native-Resolution Tiled YOLOv8s Architecture}
-\begin{itemize}
-    \item Limitations of classical foreground blobs and untiled full-frame inference on high-resolution (up to 4K) UAV frames.
-    \item Overlapping $640 \times 640$ native-resolution tiling (25\% overlap) plus full-frame pass and global NMS.
-    \item Zero-shot MS COCO \texttt{person} baseline (\texttt{conf=0.20}) and $16 \times 16$ L1-normalized HSV appearance descriptor extraction.
-\end{itemize}
+
+In the 4K sequence, resizing the full frame to 640 pixels would reduce the
+median pedestrian box's shorter side from about 17 to 2.8 pixels
+\parencite{mccarthy2026aerial}. Tiled inference preserves native detail for
+small aerial targets \parencite{akyon2022slicing}. Our YOLOv8s implementation
+uses $640 \times 640$ crops with 25\% nominal overlap and a full-frame pass.
+It maps all boxes back to raw coordinates and applies global nonmaximum
+suppression at an intersection-over-union (IoU) threshold of 0.45. The
+detector uses image appearance independently of foreground motion, so
+stationary pedestrians can also be detected
+\parencite{jocher2023ultralytics,mccarthy2026aerial}.
 
 \subsection{VisDrone2019-DET Fine-Tuning and Development Calibration}
-\begin{itemize}
-    \item Taxonomy challenge: COCO \texttt{person} conflating VisDrone Category~1 (\textit{pedestrian}) and Category~2 (\textit{people}).
-    \item Three-tier leakage-free protocol: 10-class supervised fine-tuning on \texttt{VisDrone2019-DET} (6,471 train / 548 val images, 20 epochs, \texttt{imgsz=640}, \texttt{AdamW}, cosine schedule).
-    \item Validation performance (10-class $\text{mAP@50} = 37.0\%$, \textit{pedestrian} $\text{AP@50} = 38.9\%$) and strict Development-only confidence calibration (frozen $\texttt{conf} = 0.45$).
-    \item Supporting training curves and Dev precision--recall calibration plot referenced in Appendix~\ref{app:detection}.
-\end{itemize}
+
+The COCO \texttt{person} class can respond to both VisDrone \textit{pedestrian}
+and \textit{people} annotations. Fine-tuning gave the detector separate labels
+for those categories. We trained on 6,471 VisDrone2019-DET images across 10
+classes for 20 epochs and selected the checkpoint on 548 DET validation
+images \parencite{mccarthy2026aerial,zhu2021detection}. At IoU~0.50, mean
+average precision across classes was 37.0\% and pedestrian average precision
+was 38.9\%. We then swept confidence on the three MOT development clips and
+froze it at 0.45, which yielded a visible-pedestrian $F_{1}$ of 64.0\%.
+Appendix~\ref{app:detection} provides the code, training curves, and confidence
+sweep (Figures~\ref{fig:detection_training} and~\ref{fig:detection_calibration}).
 
 \subsection{Comparative Detection Findings}
-\begin{itemize}
-    \item Head-to-head comparison: Classical MOG2 versus Zero-Shot COCO YOLOv8s versus VisDrone-Fine-Tuned YOLOv8s.
-    \item Precision gains, Category-2 false-positive reduction ($-85\%$ on Held-Out), nadir generalization ($6.2\times$ recall on \texttt{uav0000305}), and recall/4K-altitude trade-offs.
-    \item Planned inline APA~7 table (template commented below); per-sequence breakdown in Appendix~\ref{app:detection}.
-\end{itemize}
 
-% --- Example APA 7 Table Skeleton (uncomment and populate when ready) ---
-% \begin{table}[htbp]
-%     \caption{Detection and Tracking Comparison Across VisDrone2019-MOT-val Splits}
-%     \label{tab:model_comparison}
-%     \begin{tabular}{llrrrrr}
-%         \toprule
-%         Split & Model & Prec. & Rec. & F1 & MOTA & IDF1 \\
-%         \midrule
-%         Dev & Zero-Shot COCO YOLOv8s & 44.5\% & 72.7\% & 55.2\% & $-0.152$ & 0.436 \\
-%         Dev & Fine-Tuned YOLOv8s & 63.4\% & 63.7\% & 63.5\% & 0.249 & 0.478 \\
-%         Held-Out & Zero-Shot COCO YOLOv8s & 27.5\% & 52.6\% & 36.1\% & $-0.808$ & 0.230 \\
-%         Held-Out & Fine-Tuned YOLOv8s & 41.6\% & 41.7\% & 41.7\% & $-0.134$ & 0.296 \\
-%         \bottomrule
-%     \end{tabular}
-%     \tablenote{All metrics evaluated at full sequence length (2,846 frames) under project diagnostic rules (\texttt{official\_metrics: false}). See Appendix~\ref{app:detection} for per-sequence results.}
-% \end{table}
+The fine-tuned configuration increased precision and $F_{1}$ and reduced
+recall on the held-out clips (Table~\ref{tab:model_comparison}). Category~2
+false positives fell from 5,156 to 797 (85\%). These changes reflect both
+the checkpoint and confidence threshold. Recall improved on the top-down
+clip \texttt{uav0000305} and fell to 0.8\% on the 4K clip \texttt{uav0000268}
+(Table~\ref{tab:detection_viewpoint_recall}).
+
+\begin{table}[htbp]
+    \caption{Visible Pedestrian Detection on the Held-Out Clips}
+    \label{tab:model_comparison}
+    \centering
+    \begin{tabular}{lrrrr}
+        \toprule
+        YOLOv8s weights & Confidence & Precision & Recall & $F_{1}$ \\
+        \midrule
+        COCO pretrained & 0.20 & 27.5\% & 52.6\% & 36.1\% \\
+        VisDrone fine-tuned & 0.45 & 41.6\% & 41.7\% & 41.7\% \\
+        \bottomrule
+    \end{tabular}
+    \tablenote{The archived run pooled 1,744 frames at IoU $\geq 0.50$ and
+        excluded heavily occluded pedestrians \parencite{mccarthy2026aerial}.}
+\end{table}
