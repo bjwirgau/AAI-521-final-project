@@ -19,6 +19,28 @@
 \hypersetup{hidelinks,breaklinks=true}
 \usepackage{pdfpages}
 
+% Ensure References and APA 7 Appendices register top-level PDF bookmarks
+\makeatletter
+\AtBeginDocument{%
+  \defbibheading{bibliography}[\refname]{%
+    \phantomsection
+    \addcontentsline{toc}{section}{#1}%
+    \ifappendix
+      \old@apaSeven@section*{\normalfont\textbf{#1}}%
+    \else
+      \section*{\normalfont\textbf{#1}}%
+    \fi
+  }%
+}
+\apptocmd{\appendix}{%
+  \patchcmd{\section}%
+    {\centerline{\normalfont\normalsize\bfseries#1}\par}%
+    {\centerline{\normalfont\normalsize\bfseries#1}\par%
+     \addcontentsline{toc}{section}{\appendixname\ifoneappendix\else~\theappendix\fi: #1}}%
+    {}{\ClassWarning{apa7}{Failed to patch appendix section for PDF bookmarks}}%
+}{}{\ClassWarning{apa7}{Failed to patch appendix for PDF bookmarks}}
+\makeatother
+
 \title{Aerial People Counting and Multi-Object Tracking in UAV Footage: Supporting Appendices}
 \shorttitle{AERIAL PEOPLE COUNTING AND TRACKING — APPENDICES}
 \authorsnames{James McCarthy, Pravin Suranthiran, Brandon Wirgau}
