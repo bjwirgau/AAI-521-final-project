@@ -16,4 +16,8 @@ All code, tests, training scripts, LaTeX sources, and the fully executed analysi
 
 The remainder of this appendix embeds the complete, sequentially executed analysis notebook (\texttt{notebooks/VisDrone\_People\_Tracking.ipynb}), including source code, narrative commentary, test verification output, evaluation tables, and diagnostic plots.
 
-\includepdf[pages=-,scale=0.90,pagecommand={}]{VisDrone_People_Tracking.pdf}
+\IfFileExists{../notebooks/VisDrone_People_Tracking.pdf}{%
+    \includepdf[pages=-,scale=0.90,pagecommand={}]{../notebooks/VisDrone_People_Tracking.pdf}%
+}{%
+    \PackageError{report}{Notebook PDF not found at ../notebooks/VisDrone_People_Tracking.pdf}{Export the executed notebook as a PDF at that path before building.}%
+}

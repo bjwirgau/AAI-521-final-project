@@ -21,6 +21,7 @@ Modular APA 7 student paper template for **Deliverable 1: Final Report** (`Team0
 ## Local Build Instructions
 
 Requires a local TeX distribution (TeX Live 2023+ or MiKTeX) with `apa7`, `biblatex`, `biblatex-apa`, `biber`, and `newtx`.
+Export the executed notebook to `notebooks/VisDrone_People_Tracking.pdf` before building; both report builds embed this PDF in Appendix E. The PDF is not tracked in the repository.
 
 ### Option 1: `latexmk` (recommended)
 
