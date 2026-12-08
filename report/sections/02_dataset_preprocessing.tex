@@ -1,36 +1,27 @@
 % ======================================================================
-% Section: Dataset, EDA, and Preprocessing (Target: ~2.0 pages)
-% Outline only — replace bullets with APA 7 double-spaced prose.
+% Section: Dataset Characteristics, Stabilization, and Foreground Motion
+% Target: ~1.75 pages (incl. Figure 2 EDA)
 % ======================================================================
 
-\section{Dataset, Exploratory Data Analysis, and Preprocessing}
+\section{Dataset Characteristics, Stabilization, and Foreground Motion}
 
-\subsection{VisDrone2019-MOT Audit and Split Hygiene}
-\begin{itemize}
-    \item Dataset scope: seven \texttt{VisDrone2019-MOT-val} sequences (2,846 frames; 32,404 Category~1 \textit{pedestrian} boxes; 17,908 Category~2 \textit{people} boxes; 227 trajectories).
-    \item Data validation: contiguous 1-based frames, 10-column schema checks, and ignore-region handling.
-    \item Clip-level Development (\texttt{086}, \texttt{182}, \texttt{339}) versus Held-Out (\texttt{117}, \texttt{137}, \texttt{268}, \texttt{305}) partitioning to prevent temporal leakage; disjoint \texttt{VisDrone2019-DET} training split.
-    \item Key EDA insights from Figure~\ref{fig:visdrone_eda}: scale collapse under untiled 640~px resizing, Category~1 versus Category~2 imbalance, occlusion distribution, and late-entering targets (\texttt{uav0000268} at Frame~301).
-    \item Planned inline table: compact sequence audit summary (full audit and diagnostics in Appendix~\ref{app:eda_blobs}).
-\end{itemize}
+\subsection{Dataset Audit and Split Design}
+
+We audited all seven VisDrone2019-MOT validation sequences \parencite{zhu2021detection} for frame contiguity, label formatting, and ignore-region masks (Appendix~\ref{app:eda_blobs}). Together, the clips span 2,846 frames from $1344 \times 756$ to 4K ($3840 \times 2160$), with 32,404 Category~1 (\textit{pedestrian}: standing/walking) boxes across 227 trajectories and 17,908 Category~2 (\textit{people}: seated, riders, and other non-walking postures) boxes. Figure~\ref{fig:visdrone_eda} summarizes three properties that shaped preprocessing, detection, and split design.
 
 \begin{figure}[htbp]
     \caption{Exploratory Data Analysis of the VisDrone2019-MOT-val Sequences}
     \label{fig:visdrone_eda}
-    {\centering\includegraphics[width=\textwidth]{visdrone_eda.png}\par}
-    \figurenote{Native versus untiled 640~px pedestrian shorter-side distributions (top left), per-sequence annotation composition across Development (D) and Held-Out (H) clips (top right), pedestrian occlusion and truncation breakdown (bottom left), and per-frame pedestrian density distributions (bottom right). Adapted from the project analysis notebook \parencite{mccarthy2026aerial}.}
+    {\centering\includegraphics[width=0.56\textwidth]{visdrone_eda.png}\par}
+    \figurenote{Native vs.\ untiled 640-px shorter-side sizes (top left), label composition across Dev (D) and Held-Out (H) clips (top right), occlusion (bottom left), and density (bottom right). Adapted from \textcite{mccarthy2026aerial}.}
 \end{figure}
 
-\subsection{ORB/RANSAC Camera Motion Stabilization}
-\begin{itemize}
-    \item 4-DOF similarity motion estimation with ORB keypoints and RANSAC filtering.
-    \item Warp-consistency guard (\texttt{max\_warp\_drift\_px}, scale bounds, bounded fallback, and keyframe resets).
-    \item Binary validity masks and inverse raw-coordinate projection accuracy verification ($1.14 \times 10^{-13}$~px).
-\end{itemize}
+First, full-frame 640-pixel resizing shrinks the median pedestrian shorter side from 31 to 11 pixels overall and from 17 to 2.8 pixels in the 4K clip (top left). Second, Category~2 outnumbers Category~1 in two held-out clips (top right), so a COCO detector's unified \textit{person} class generates Category~2 false positives under Category~1 scoring. Third, 38.3\% of Category~1 boxes are partially occluded and 4.7\% heavily occluded (16.3\% in 4K), with per-frame counts ranging from zero to over 50 (bottom panels). Because adjacent frames share static backgrounds and pedestrians first enter the 4K clip at Frame~301 of 978, random or truncated splits would leak appearance or drop late targets. We therefore used full clips under a clip-level split: three development clips (1,102 frames; 19,017 Category~1 boxes) for tuning and four held-out clips (1,744 frames; 13,387 Category~1 boxes, 41.3\%) for testing, paired with sequence-disjoint VisDrone2019-DET stills.
 
-\subsection{Classical MOG2 Foreground Segmentation and Motion Support}
-\begin{itemize}
-    \item MOG2 background modeling, shadow rejection (class~127), elliptical morphology, and component filtering.
-    \item Stabilization, morphology kernel, watershed splitting, and motion-support confidence-gating takeaways (full 18-row sweep and diagnostics in Appendix~\ref{app:eda_blobs}).
-    \item Rationale for keeping foreground motion support descriptive rather than hard-gating stationary pedestrians.
-\end{itemize}
+\subsection{Camera Stabilization and Classical Foreground Segmentation}
+
+To counter drone pan and jitter, preprocessing resizes frames to 960 pixels wide, extracts ORB keypoints, and fits a four-degree-of-freedom similarity transform via RANSAC \parencite{rublee2011orb}. A consistency guard rejects implausible warps, briefly reuses the prior transform during dropouts, and resets the reference keyframe on excessive drift (Appendix~\ref{app:architecture}); inverse mapping restores native coordinates within $1.14 \times 10^{-13}$~px.
+
+On this stabilized canvas, MOG2 segments foreground motion \parencite{zivkovic2004improved}, followed by $3 \times 3$ elliptical morphology and 30~$\text{px}^2$ connected-component pruning. Discarding MOG2 shadows (mask value 127) across 408 post-warmup frames of the 464-frame development clip removed 4.17 million shadow pixels while removing only 6.5\% of pixels inside ground-truth pedestrian boxes.
+
+Three development-clip ablations determined how foreground masks enter the pipeline (Appendix~\ref{app:eda_blobs}). At the default $3 \times 3$ kernel and 30~$\text{px}^2$ cutoff, stabilization raised small-box recall (6.3\% to 9.6\%), medium-box recall (16.3\% to 22.0\%), and pooled recall (19.2\% to 20.7\%) while cutting proposals from 95.4 to 85.6 per frame; enlarging to $5 \times 5$ cut small-target recall to 6.1\%. On a crowded frame (23 visible pedestrians), watershed splitting raised matches from 8 to 12 only by expanding proposals 71\% (55 to 94), leaving connected components as default. Because stationary pedestrians blend into MOG2's background, raising the cutoff from 0.20 to 0.65 on low-support detections lifted visible precision by 0.8~pp (53.6\% to 54.4\%) while cutting recall by 2.0~pp (74.3\% to 72.3\%; $F_1$ 62.3\% to 62.1\%). Foreground overlap therefore serves strictly as descriptive metadata rather than a hard filter.

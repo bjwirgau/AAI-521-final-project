@@ -10,9 +10,9 @@
 The figures and comparison values in this appendix come from Section~6.5.1 of
 the project notebook at commit \texttt{16f0a56}. That notebook paired the
 fine-tuned run with the COCO baseline from snapshot \texttt{32fc5ce}.
-The current notebook records a later COCO baseline rerun and documents that
-the original fine-tuned run files were unavailable for that rerun
-\parencite{mccarthy2026aerial}.
+The final notebook in Appendix~\ref{app:notebook} embeds both the later COCO
+baseline rerun (Section~6.4) and this paired fine-tuned comparison
+(Section~6.5.1) \parencite{mccarthy2026aerial}.
 
 Figure~\ref{fig:detection_training} shows the decline in box and
 classification loss over the 20 training epochs. At epoch 20, the mean
@@ -20,7 +20,7 @@ average precision (mAP) on DET validation was 37.0\% at IoU~0.50 and 21.3\%
 when averaged over IoU thresholds from 0.50 to 0.95. At IoU~0.50, average
 precision was 38.9\% for \textit{pedestrian} and 28.8\% for \textit{people}.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
     \caption{YOLOv8s Training and Validation on VisDrone2019-DET}
     \label{fig:detection_training}
     {\centering\includegraphics[width=\textwidth]{detection_training.png}\par}
@@ -36,7 +36,7 @@ the highest pooled visible-pedestrian $F_{1}$ and uses precision to break
 ties. Figure~\ref{fig:detection_calibration} shows the selected threshold
 of 0.45, with 63.2\% precision, 64.8\% recall, and 64.0\% $F_{1}$.
 
-\begin{figure}[H]
+\begin{figure}[htbp]
     \caption{Development-Set Confidence Calibration for Fine-Tuned YOLOv8s}
     \label{fig:detection_calibration}
     {\centering\includegraphics[width=\textwidth]{detection_calibration.png}\par}
@@ -54,7 +54,7 @@ The 4K frame requires 40 native-resolution crops plus a full-frame pass.
 The additional passes preserve the available detail at the cost of more
 inference per frame \parencite{mccarthy2026aerial}.
 
-\begin{table}[H]
+\begin{table}[htbp]
     \caption{Visible Pedestrian Recall in Two Held-Out Sequences}
     \label{tab:detection_viewpoint_recall}
     \centering
@@ -100,3 +100,88 @@ validation, converts valid labels to normalized YOLO boxes, and maps
 script filters predictions to class~0 and freezes the confidence selected on
 the development clips before scoring the held-out clips
 \parencite{mccarthy2026aerial}.
+
+\subsection{Per-Class Validation, Model Matrix, and Full Per-Sequence Comparison}
+
+Table~\ref{tab:app_det_per_class} reports final Epoch~20 validation AP across all 10 VisDrone2019-DET classes, and Table~\ref{tab:app_model_matrix} contrasts the four detection paradigms evaluated in this project. Figure~\ref{fig:app_model_comparison} summarizes the paired Dev, Held-Out, and Overall gains, and Table~\ref{tab:app_per_seq} gives the full seven-sequence breakdown.
+
+\begin{table}[htbp]
+    \caption{VisDrone2019-DET-val Per-Class Validation Performance (Epoch 20)}
+    \label{tab:app_det_per_class}
+    \centering
+    \begin{tabular}{@{}llrr|llrr@{}}
+        \toprule
+        ID & VisDrone Class & AP@50 & AP@50--95 & ID & VisDrone Class & AP@50 & AP@50--95 \\
+        \midrule
+        0 & \textbf{pedestrian} & \textbf{38.9\%} & \textbf{16.9\%} & 5 & truck & 35.9\% & 24.4\% \\
+        1 & \textbf{people} & \textbf{28.8\%} & \textbf{9.8\%} & 6 & tricycle & 24.9\% & 13.7\% \\
+        2 & bicycle & 10.2\% & 4.3\% & 7 & awning-tricycle & 13.9\% & 9.0\% \\
+        3 & car & 76.6\% & 52.0\% & 8 & bus & 49.3\% & 34.3\% \\
+        4 & van & 41.9\% & 29.1\% & 9 & motor & 40.9\% & 16.8\% \\
+        \midrule
+        \multicolumn{4}{@{}l}{\textbf{10-Class Overall Mean}} & \multicolumn{4}{r}{\textbf{mAP@50 = 37.0\% \quad mAP@50--95 = 21.3\%}} \\
+        \bottomrule
+    \end{tabular}
+    \tablenote{Source: \texttt{outputs/training/yolov8s\_visdrone/training\_summary.json}. Target Category~1 (\textit{pedestrian}: standing or walking individuals) maps to YOLO class~0, while Category~2 (\textit{people}: seated people, riders, and other non-walking postures) receives explicit supervision as class~1.}
+\end{table}
+
+\begin{table}[htbp]
+    \caption{Comparison of Detection Paradigms Evaluated in the Project}
+    \label{tab:app_model_matrix}
+    \centering
+    \footnotesize
+    \setlength{\tabcolsep}{3.5pt}
+    \begin{tabular}{@{}llllll@{}}
+        \toprule
+        Model & Paradigm & Training Data & Stat.? & Cat-1/2? & Held-Out / Test \\
+        \midrule
+        MOG2 Blobs & Classical CV & Unsupervised & No & No & 7.1\% prop.\ rec.\ (test) \\
+        MOG2+HOG/SVM & Classical ML & 1 MOT clip & No & No & 22.8\% P / 5.2\% R (test) \\
+        COCO YOLOv8s & Zero-shot DL & MS COCO (80-cls) & Yes & No & 36.1\% F1, $-0.808$ MOTA \\
+        Fine-Tuned & Adapted DL & VisDrone-DET (10) & Yes & Yes & 41.7\% F1, $-0.134$ MOTA \\
+        \bottomrule
+    \end{tabular}
+    \tablenote{Both YOLOv8s models share 11.1M parameters and native $640\times 640$ overlapping tiling. MOG2 Blobs and MOG2+HOG/SVM reflect the 146-frame \texttt{MOT-test-dev} clip (\texttt{uav0000297\_00000\_v}) at $\mathrm{IoU}\geq 0.50$ (stabilized MOG2 proposals separately reached 20.7\% pooled recall on Dev clip \texttt{086} at $\mathrm{IoU}\geq 0.30$); YOLOv8s rows reflect the 1,744-frame Held-Out \texttt{MOT-val} split.}
+\end{table}
+
+\begin{figure}[htbp]
+    \caption{Zero-Shot COCO vs.\ VisDrone-Fine-Tuned YOLOv8s Across Splits}
+    \label{fig:app_model_comparison}
+    {\centering\includegraphics[width=\textwidth]{model_comparison.png}\par}
+    \figurenote{Held-Out visible precision, recall, F1, IDF1, and Category-2 false-positive share (left) and Detection F1 alongside $\mathrm{MOTA}\times 100$ across Dev, Held-Out, and Overall splits (right).}
+\end{figure}
+
+\begin{table}[htbp]
+    \caption{Per-Sequence Comparison: Zero-Shot COCO ($\texttt{0.20}$) vs.\ Fine-Tuned YOLOv8s ($\texttt{0.45}$)}
+    \label{tab:app_per_seq}
+    \centering
+    \footnotesize
+    \setlength{\tabcolsep}{3.5pt}
+    \begin{tabular}{@{}lllrrrrrrr@{}}
+        \toprule
+        Clip & Split & Model & Prec. & Rec. & F1 & MOTA & IDF1 & IDSW & Cat-2 FP \\
+        \midrule
+        \texttt{086} & Dev & COCO & 54.4\% & 74.7\% & 63.0\% & $+0.100$ & 0.476 & 323 & 3,794 \\
+        \texttt{086} & Dev & Fine-Tuned & 64.6\% & 70.4\% & 67.4\% & $+0.287$ & 0.494 & 298 & 1,881 \\
+        \addlinespace
+        \texttt{182} & Dev & COCO & 8.4\% & 48.2\% & 14.3\% & $-4.301$ & 0.125 & 22 & 166 \\
+        \texttt{182} & Dev & Fine-Tuned & 26.1\% & 38.3\% & 31.0\% & $-0.536$ & 0.321 & 8 & 1 \\
+        \addlinespace
+        \texttt{339} & Dev & COCO & 41.6\% & 70.1\% & 52.2\% & $-0.225$ & 0.468 & 85 & 857 \\
+        \texttt{339} & Dev & Fine-Tuned & 81.6\% & 40.1\% & 53.7\% & $+0.277$ & 0.443 & 53 & 6 \\
+        \addlinespace
+        \texttt{117} & Held-Out & COCO & 42.7\% & 51.9\% & 46.9\% & $-0.200$ & 0.246 & 620 & 602 \\
+        \texttt{117} & Held-Out & Fine-Tuned & 47.6\% & 45.4\% & 46.5\% & $-0.041$ & 0.298 & 352 & 75 \\
+        \addlinespace
+        \texttt{137} & Held-Out & COCO & 18.7\% & 69.3\% & 29.5\% & $-2.196$ & 0.240 & 106 & 4,448 \\
+        \texttt{137} & Held-Out & Fine-Tuned & 41.7\% & 42.5\% & 42.1\% & $-0.123$ & 0.351 & 31 & 658 \\
+        \addlinespace
+        \texttt{268} & Held-Out & COCO & 8.5\% & 9.1\% & 8.8\% & $-0.591$ & 0.041 & 2 & 106 \\
+        \texttt{268} & Held-Out & Fine-Tuned & 2.1\% & 0.8\% & 1.2\% & $-0.208$ & 0.002 & 0 & 62 \\
+        \addlinespace
+        \texttt{305} & Held-Out & COCO & 6.4\% & 6.1\% & 6.3\% & $-0.602$ & 0.067 & 0 & 0 \\
+        \texttt{305} & Held-Out & Fine-Tuned & 15.5\% & 37.8\% & 22.0\% & $-1.496$ & 0.229 & 0 & 2 \\
+        \bottomrule
+    \end{tabular}
+    \tablenote{Prec., Rec., and F1 denote visible Category~1 metrics ($\mathrm{IoU} \geq 0.50$). Cat-2 FP reports raw counts of strict Category~1 false positives overlapping Category~2 boxes at $\mathrm{IoU} \geq 0.50$. Paired RTX A2000 runs from \texttt{outputs/merged\_tracking/batch\_eval/} and \texttt{finetuned\_eval/}.}
+\end{table}

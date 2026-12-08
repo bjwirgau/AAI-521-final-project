@@ -16,5 +16,6 @@
 *.toc
 *.xdv
 
-# Compiled PDFs (remove if you intentionally want to track final PDFs in Git)
+# Compiled PDFs (track only the final combined report PDF)
 *.pdf
+!Team09_FinalReport.pdf

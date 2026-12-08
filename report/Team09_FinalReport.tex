@@ -12,6 +12,7 @@
 \graphicspath{{figures/}}
 \usepackage{booktabs}
 \usepackage{amsmath}
+\usepackage{tikz}
 \usepackage{xurl}
 \hypersetup{hidelinks,breaklinks=true}
 \usepackage{pdfpages}
@@ -44,8 +45,7 @@
 % ----------------------------------------------------------------------
 % References (Target: 1 page, APA 7)
 % ----------------------------------------------------------------------
-% Remove \nocite{*} once in-text citations are added across all sections.
-\nocite{*}
+% All references in references.bib are cited in-text across Sections 1--5.
 \newpage
 \printbibliography
 
@@ -54,9 +54,13 @@
 % ----------------------------------------------------------------------
 \appendix
 \input{appendices/appendix_a_architecture}
+\clearpage
 \input{appendices/appendix_b_eda_blobs}
+\clearpage
 \input{appendices/appendix_c_detection}
+\clearpage
 \input{appendices/appendix_d_tracking}
+\clearpage
 \input{appendices/appendix_e_notebook}
 
 \end{document}

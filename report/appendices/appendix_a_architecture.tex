@@ -5,9 +5,51 @@
 \section{System Architecture, Configuration, and Test Suite Verification}
 \label{app:architecture}
 
-\begin{itemize}
-    \item \textbf{Pipeline Architecture Diagram:} End-to-end streaming flow across \texttt{ingestion/}, \texttt{detection/}, \texttt{tracking/}, and \texttt{experiments.py}.
-    \item \textbf{Module Responsibility Table:} Core classes (\texttt{VisDroneDataset}, \texttt{CameraMotionPreprocessor}, \texttt{BlobDetector}, \texttt{PersonIdentifier}, \texttt{MultiTracker}, \texttt{TrackingEvaluator}, \texttt{TrackingExporter}, \texttt{TrackingPipeline}).
-    \item \textbf{Shared Configuration Summary (\texttt{CFG}):} Key stabilization, tiling, MOG2, detector, and tracker hyperparameters from \texttt{visdrone\_tracking/config.py}.
-    \item \textbf{Unit and Integration Test Verification:} Summary of automated \texttt{unittest} test coverage (55 passing tests across synthetic frames, mock detections, MOT/IDF1 math, and training helpers).
-\end{itemize}
+All pipeline components are organized in the modular Python package \texttt{visdrone\_tracking/} so that each stage can be unit-tested independently on synthetic frames and mock detections without requiring GPU hardware or downloaded datasets \parencite{mccarthy2026aerial}. Table~\ref{tab:app_modules} summarizes the module boundaries, and Table~\ref{tab:app_cfg} documents the shared default configuration (\texttt{CFG}) defined in \texttt{visdrone\_tracking/config.py}.
+
+\begin{table}[htbp]
+    \caption{Modular Package Responsibilities in \texttt{visdrone\_tracking/}}
+    \label{tab:app_modules}
+    \centering
+    \footnotesize
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabular}{@{}llp{0.47\textwidth}@{}}
+        \toprule
+        Stage & Module / Class & Primary Responsibility \\
+        \midrule
+        Input & \texttt{ingestion/sources.py} & Frame decoding, 1-based contiguity \& schema audit \\
+        Preprocessing & \texttt{ingestion/preprocessing.py} & Resize, ORB/RANSAC 4-DOF warp guard, valid mask \\
+        Streaming & \texttt{ingestion/session.py} & Bounded-memory frame packets \& optional NPZ cache \\
+        Foreground & \texttt{detection/blobs.py} & MOG2, shadow class 127 removal, morphology, support \\
+        Detection & \texttt{detection/person.py} & Native $640\times 640$ tiling, global NMS, $16\times 16$ HSV \\
+        Training & \texttt{training.py} & DET conversion, leakage check, fine-tuning, Dev sweep \\
+        Tracking & \texttt{tracking/tracker.py} & Kalman state, staged Hungarian, HSV EMA, coasting \\
+        Evaluation & \texttt{evaluation.py}, \texttt{detection\_counts.py} & Detection P/R/F1, CLEAR MOT, IDF1, crowd counts \\
+        Export & \texttt{tracking/export.py}, \texttt{viewer.py} & \texttt{tracks.csv}, \texttt{frames.jsonl}, VisDrone TXT, H.264 MP4 \\
+        Orchestration & \texttt{pipeline.py}, \texttt{experiments.py} & Streaming pipeline, ablations, multi-clip benchmarks \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+    \caption{Key Shared Pipeline Hyperparameters (\texttt{default\_config})}
+    \label{tab:app_cfg}
+    \centering
+    \footnotesize
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabular}{@{}lp{0.46\textwidth}p{0.31\textwidth}@{}}
+        \toprule
+        Subsystem & Parameter & Default Value \\
+        \midrule
+        Stabilization & \texttt{target\_width}, \texttt{min\_matches}, \texttt{min\_inlier\_ratio} & 960~px, 12, 0.45 \\
+        Warp guard & \texttt{max\_warp\_drift\_px}, scale bounds, fallback cap & 45.0~px, $[0.85, 1.15]$, 8 frames \\
+        MOG2 blobs & \texttt{history}, \texttt{var\_threshold}, \texttt{morph\_kernel\_size}, \texttt{min\_area} & 400, 25.0, $3\times 3$, 30~$\text{px}^2$ \\
+        Tiled detector & \texttt{tile\_size}, \texttt{tile\_overlap}, \texttt{nms\_iou}, \texttt{include\_full\_frame} & 640~px, 25\%, 0.45, \texttt{True} \\
+        Operating point & Zero-shot COCO / Fine-tuned VisDrone \texttt{confidence} & 0.20 (80-cls) / 0.45 (10-cls) \\
+        Kalman tracker & \texttt{min\_hits}, \texttt{max\_lost\_seconds}, \texttt{gate\_pixels} & 3 frames, 1.5~s, 60.0~px \\
+        Appearance & \texttt{use\_appearance}, \texttt{appearance\_weight}, \texttt{descriptor\_ema\_alpha} & \texttt{True}, 0.25, 0.20 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Automated verification via \texttt{python -m unittest discover -v} executes \textbf{59 passing unit and integration tests} (5.35~s in Notebook Section~3) covering ingestion contiguity and schema errors, ORB/RANSAC warp-guard fallback and round-trip inverse projection, MOG2 shadow/blob logic, tiled NMS geometry, Kalman coasting and keyframe remapping, CLEAR MOT/IDF1 scoring, HOG+SVM baseline splitting, and VisDrone2019-DET leakage prevention.

@@ -5,12 +5,15 @@
 \section{Repository Organization, Reproduction Guide, and Code Notebook}
 \label{app:notebook}
 
+All code, tests, training scripts, LaTeX sources, and the fully executed analysis notebook are maintained in the public GitHub repository at \url{https://github.com/bjwirgau/AAI-521-final-project} \parencite{mccarthy2026aerial}.
+
 \begin{itemize}
-    \item \textbf{Public Repository:} \url{https://github.com/bjwirgau/AAI-521-final-project}
-    \item \textbf{Key Entry Points:} \texttt{notebooks/VisDrone\_People\_Tracking.ipynb}, \texttt{visdrone\_tracking/}, \texttt{scripts/train\_visdrone\_yolo.py}, and \texttt{tests/}.
-    \item \textbf{Reproduction Commands:} Environment setup, unit test execution (\texttt{python -m unittest discover -v}), fine-tuning CLI, and notebook execution provenance.
-    \item \textbf{Embedded/Attached Code Notebook:} Export \texttt{VisDrone\_People\_Tracking.ipynb} to PDF and include directly below (or build \texttt{Team09\_FinalReport-Appendix.tex} if submitting as a separate PDF).
+    \item \textbf{Analysis Notebook:} \texttt{notebooks/VisDrone\_People\_Tracking.ipynb} contains the complete sequential workflow (environment check, configuration, EDA, 59-test verification, single-sequence streaming run, inline H.264 playback, occlusion/tracking/blob ablations, seven-sequence benchmark, error gallery, and VisDrone2019-DET fine-tuning comparison).
+    \item \textbf{Core Python Package:} \texttt{visdrone\_tracking/} separates \texttt{ingestion/}, \texttt{detection/}, \texttt{tracking/}, \texttt{training.py}, \texttt{experiments.py}, \texttt{detection\_counts.py}, and \texttt{pipeline.py}.
+    \item \textbf{Training and Test Commands:} After creating a Python 3.12 virtual environment and installing \texttt{requirements.txt}, PyTorch, and Ultralytics, execute the unit test suite via \texttt{python -m unittest discover -v} (59 passing tests) and reproduce the 20-epoch VisDrone2019-DET fine-tuning and Dev calibration workflow via \texttt{python scripts/train\_visdrone\_yolo.py {-}{-}epochs 20 {-}{-}batch 8}.
+    \item \textbf{Report Build:} From \texttt{report/}, compile the combined APA~7 submission PDF with \texttt{latexmk -pdf -bibtex Team09\_FinalReport.tex} (or \texttt{pdflatex} + \texttt{biber}).
 \end{itemize}
 
-% Uncomment after exporting notebooks/VisDrone_People_Tracking.ipynb to PDF:
-% \includepdf[pages=-,pagecommand={\thispagestyle{plain}}]{VisDrone_People_Tracking.pdf}
+The remainder of this appendix embeds the complete, sequentially executed analysis notebook (\texttt{notebooks/VisDrone\_People\_Tracking.ipynb}), including source code, narrative commentary, test verification output, evaluation tables, and diagnostic plots.
+
+\includepdf[pages=-,scale=0.90,pagecommand={}]{VisDrone_People_Tracking.pdf}

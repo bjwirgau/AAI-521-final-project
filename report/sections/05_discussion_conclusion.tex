@@ -1,25 +1,20 @@
 % ======================================================================
-% Section: Discussion, Limitations, and Conclusion (Target: ~1.5 pp.)
-% Outline only — replace bullets with APA 7 double-spaced prose.
+% Section: Discussion, Limitations, and Conclusion
+% Target: ~1.25 pages
 % ======================================================================
 
 \section{Discussion, Limitations, and Conclusion}
 
-\subsection{Multi-Sequence Benchmark Synthesis and Error Analysis}
-\begin{itemize}
-    \item Full-length Dev versus Held-Out tracking synthesis (Overall \texttt{MOTA}: $-0.423 \to +0.091$; \texttt{IDF1}: $0.346 \to 0.404$; \texttt{IDSW}: $-36\%$ at $\approx 1.73$ FPS).
-    \item Programmatic failure-analysis themes: missed small/high-altitude pedestrians, residual Category-2 overlaps, and crossing-induced ID switches (gallery in Appendix~\ref{app:tracking}).
-\end{itemize}
+\subsection{Key Engineering Findings}
 
-\subsection{Detection Trade-Offs and Technical Roadmap}
-\begin{itemize}
-    \item Precision--recall operating-point trade-off ($\texttt{conf}=0.20$ vs.\ $0.45$) and 4K ultra-high-altitude scale ceiling (\texttt{uav0000268}).
-    \item Concrete improvements: higher-resolution ($1024\text{--}1280$~px) or tile-cropped training, batched/TensorRT tile inference, and learned Re-ID embeddings (e.g., ByteTrack/BoT-SORT).
-\end{itemize}
+Our benchmarks support three conclusions. First, \textit{detection precision dominates tracking and counting error}. Because MOTA penalizes false positives equally with misses, zero-shot Category~2 and background false alarms drove pooled MOTA to $-0.423$ (Appendix~\ref{app:detection}) and inflated clip 086's count from 59 to 99 IDs. Fine-tuning and calibration cut false positives 58.6\%, raised MOTA to $+0.091$ ($+0.514$), lifted IDF1 to 0.404 (from 0.346), and cut switches 35.9\% (1,158 to 742), exceeding every tracker ablation (Appendix~\ref{app:tracking}).
 
-\subsection{System Limitations, Ethical Considerations, and Conclusion}
-\begin{itemize}
-    \item Technical limitations: 4-DOF planar parallax limits, assumed constant 30~FPS timing on JPG sequences, non-real-time 4K tiling throughput, and 2D pixel versus geo-referenced metric coordinates.
-    \item Privacy and responsible deployment: anonymous track IDs without biometric identification.
-    \item Final synthesis of project outcomes and practical takeaways.
-\end{itemize}
+Second, \textit{each stage helped only in specific regimes}. On the 146-frame test clip, tiled YOLOv8s reached 54.4\% recall versus 7.1\% for MOG2 proposals. On clip 086, HSV histograms cut switches (468 to 393; IDF1 0.381 to 0.425) and coasting retained 89 of 133 dropouts. Conversely, planar stabilization raised MOG2 recall (19.2\% to 20.7\%) yet nearly doubled oblique-view switches (202 to 393) under parallax and resets, while motion gating dropped stationary pedestrians faster than false alarms.
+
+Third, \textit{the fine-tuned detector remains under-trained and resolution-limited}. Losses were still falling at Epoch~20 on 640-px frames, and the 0.45 cutoff left 4K recall at 0.8\%. Priority upgrades: (a) train 50--100 epochs on 1,024--1,280~px or tiled crops; (b) pair scale-aware cutoffs (0.35--0.40) with tracker replay; (c) batch tiles via FP16 TensorRT beyond 1.42~FPS (4K; 2.35~FPS mean); and (d) use local motion compensation and lightweight ReID.
+
+\subsection{Limitations, Responsible Use, and Conclusion}
+
+Key limitations are 4-DOF planar warps (no 3D parallax), an assumed 30~FPS rate, 1.42~FPS 4K speed (41 passes/frame), 2D pixel coordinates, and internal evaluators rather than the VisDrone toolkit.
+
+Ethically, aerial monitoring must avoid covert identification. Our pipeline uses anonymous IDs and coarse $16 \times 16$ HSV histograms without biometrics; deployments need signage, retention limits, and human oversight. Overall, tiled VisDrone-tuned detection drove the largest gains, leaving 4K recall (0.8\%) and speed (1.42~FPS) as key bottlenecks.
