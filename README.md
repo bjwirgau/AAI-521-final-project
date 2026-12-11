@@ -1,4 +1,5 @@
 <!-- fullWidth: false tocVisible: false tableWrap: true -->
+
 # Aerial People Counting and Multi-Object Tracking
 
 Group 9's final project for **AAI-521: Computer Vision** at the University of\
@@ -20,7 +21,7 @@ Category 1 pedestrians, with one-to-one matching at an intersection over union\
 (IoU) of at least 0.50. MOTA and IDF1 are project diagnostics.
 
 | Split       | Frames | Precision | Recall | F1     | MOTA   | IDF1  |
-| ----------- | -----: | --------: | -----: | -----: | -----: | ----: |
+| ----------- | ------:| ---------:| ------:| ------:| ------:| -----:|
 | Development | 1,102  | 43.72%    | 68.84% | 53.47% | −0.178 | 0.398 |
 | Held-out    | 1,744  | 27.33%    | 51.92% | 35.81% | −0.843 | 0.226 |
 | Overall     | 2,846  | 36.19%    | 61.85% | 45.66% | −0.453 | 0.322 |
@@ -37,7 +38,7 @@ The archived fine-tuning experiment evaluated visible Category 1 pedestrians\
 on the four held-out MOT validation clips, totaling 1,744 frames.
 
 | YOLOv8s configuration | Confidence | Precision | Recall | F1    |
-| --------------------- | ---------: | --------: | -----: | ----: |
+| --------------------- | ----------:| ---------:| ------:| -----:|
 | COCO pretrained       | 0.20       | 27.5%     | 52.6%  | 36.1% |
 | VisDrone fine-tuned   | 0.45       | 41.6%     | 41.7%  | 41.7% |
 
@@ -51,8 +52,8 @@ the run provenance, training curves, confidence sweep, and per-clip examples.
 
 #### Recorded train, validation, and test split
 
-| Role         | VisDrone split | Sequence           | Frames used |
-| ------------ | -------------- | ------------------ | ----------: |
+| Role         | VisDrone split | Sequence             | Frames used |
+| ------------ | -------------- | -------------------- | -----------:|
 | Fit the SVMs | MOT-val        | `uav0000086_00000_v` | 464         |
 | Select `C`   | MOT-val        | `uav0000117_02622_v` | First 120   |
 | Final test   | MOT-test-dev   | `uav0000297_00000_v` | All 146     |
@@ -65,7 +66,7 @@ respectively. The frozen model used `C = 0.1`. The paired tiled YOLOv8s\
 ONNX run used confidence 0.20 and NMS IoU 0.45.
 
 | Detector           | Precision (all 146 frames) | Recall (all 146 frames) | Precision (85 post-warmup frames) | Recall (85 post-warmup frames) |
-| ------------------ | -------------------------: | ----------------------: | --------------------------------: | -----------------------------: |
+| ------------------ | --------------------------:| -----------------------:| ---------------------------------:| ------------------------------:|
 | Blob + HOG/SVM     | 22.83%                     | 5.22%                   | 22.83%                            | 8.47%                          |
 | Pretrained YOLOv8s | 40.11%                     | 54.41%                  | 41.75%                            | 50.78%                         |
 
@@ -105,7 +106,7 @@ the aerial images and annotations. The pipeline evaluates Category 1\
 when analyzing false positives.
 
 | Data                             | Role                                  | Size used in the recorded work |
-| -------------------------------- | ------------------------------------- | -----------------------------: |
+| -------------------------------- | ------------------------------------- | ------------------------------:|
 | VisDrone2019-MOT-val development | Confidence selection and ablations    | 3 clips, 1,102 frames          |
 | VisDrone2019-MOT-val held-out    | Evaluation with the selected settings | 4 clips, 1,744 frames          |
 | VisDrone2019-DET train           | Supervised YOLOv8s fine-tuning        | 6,471 images                   |
@@ -145,18 +146,18 @@ Confirmed tracks can persist through short detection gaps.
 
 ## Repository guide
 
-| Path                                                                                 | Purpose                                                             |
-| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| Path                                                                                   | Purpose                                                             |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | `[notebooks/VisDrone_People_Tracking.ipynb](notebooks/VisDrone_People_Tracking.ipynb)` | Integrated workflow, playback, evaluations, and ablations           |
-| `[visdrone_tracking/ingestion/](visdrone_tracking/ingestion/)`                       | Input validation, frame loading, camera stabilization, and metadata |
-| `[visdrone_tracking/detection/](visdrone_tracking/detection/)`                       | Foreground proposals, tiled YOLO inference, and device selection    |
-| `[visdrone_tracking/tracking/](visdrone_tracking/tracking/)`                         | Association, classical detection, scoring, and export               |
-| `[visdrone_tracking/pipeline.py](visdrone_tracking/pipeline.py)`                     | End-to-end streaming pipeline                                       |
-| `[visdrone_tracking/experiments.py](visdrone_tracking/experiments.py)`               | Evaluation and ablation routines                                    |
-| `[scripts/train_visdrone_yolo.py](scripts/train_visdrone_yolo.py)`                   | Fine-tuning, development calibration, and full-length evaluation    |
-| `[tests/](tests/)`                                                                   | Unit and integration tests                                          |
-| `[data/README.md](data/README.md)` and `[outputs/](outputs/)`                        | Input layout and generated run directories                          |
-| `[report/](report/)`                                                                 | APA 7 LaTeX report, appendices, and figures                         |
+| `[visdrone_tracking/ingestion/](visdrone_tracking/ingestion/)`                         | Input validation, frame loading, camera stabilization, and metadata |
+| `[visdrone_tracking/detection/](visdrone_tracking/detection/)`                         | Foreground proposals, tiled YOLO inference, and device selection    |
+| `[visdrone_tracking/tracking/](visdrone_tracking/tracking/)`                           | Association, classical detection, scoring, and export               |
+| `[visdrone_tracking/pipeline.py](visdrone_tracking/pipeline.py)`                       | End-to-end streaming pipeline                                       |
+| `[visdrone_tracking/experiments.py](visdrone_tracking/experiments.py)`                 | Evaluation and ablation routines                                    |
+| `[scripts/train_visdrone_yolo.py](scripts/train_visdrone_yolo.py)`                     | Fine-tuning, development calibration, and full-length evaluation    |
+| `[tests/](tests/)`                                                                     | Unit and integration tests                                          |
+| `[data/README.md](data/README.md)` and `[outputs/](outputs/)`                          | Input layout and generated run directories                          |
+| `[report/](report/)`                                                                   | APA 7 LaTeX report, appendices, and figures                         |
 
 ## Setup
 
@@ -267,14 +268,14 @@ Use `--dataset-root` to override them for moved runs that share a dataset root.
 
 ## Output contract
 
-| Artifact                          | Contents                                                                                        |
-| --------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Artifact                              | Contents                                                                                        |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `manifest.json` and `run_config.json` | Input sequence, run settings, and artifact metadata                                             |
-| `frames.jsonl`                    | One record per source frame with transforms, detections, and ground-truth counts when available |
-| `tracks.csv`                      | Track ID, state, observation flag, and boxes in stabilized and source coordinates               |
-| `<sequence>.txt`                  | VisDrone-format confirmed tracks in source coordinates                                          |
-| `annotated.mp4`                   | Original-view video with track overlays                                                         |
-| `summary.json`                    | Detection, tracking, and counting diagnostics                                                   |
+| `frames.jsonl`                        | One record per source frame with transforms, detections, and ground-truth counts when available |
+| `tracks.csv`                          | Track ID, state, observation flag, and boxes in stabilized and source coordinates               |
+| `<sequence>.txt`                      | VisDrone-format confirmed tracks in source coordinates                                          |
+| `annotated.mp4`                       | Original-view video with track overlays                                                         |
+| `summary.json`                        | Detection, tracking, and counting diagnostics                                                   |
 
 Per-frame counts use accepted detections. The clip-level count uses distinct\
 confirmed IDs with at least one observation. The CSV labels predicted track\
@@ -326,3 +327,7 @@ The tracker assigns temporary IDs within a clip.
 
 This repository currently has no software license file. VisDrone data and\
 pretrained weights are distributed separately under their respective terms.
+
+## AI Use Notice
+
+AI was used in the creation of this repository for code and writing assistance but all analyses and claims were diligently verified by the authors. 
